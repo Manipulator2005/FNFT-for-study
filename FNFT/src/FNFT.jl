@@ -83,6 +83,7 @@ function FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ::Compl
     scale!(multiplier2 / Z * multiplier3, S.a22)
 
     #TODO: быстрое вычисление значения полинома в точке
+    #TODO: вычисление дискретного спектра (чем быстрее тем лучше)
 end
 
 
