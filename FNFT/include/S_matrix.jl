@@ -1,7 +1,7 @@
 module SMatrix
-
-using ..Polynomials
-export S_matrix, add!, mul!
+include("Polynomials.jl")
+using .Polynomials
+export S_matrix, add!, mul!, scale!
 
 # Matrix of polynomials:
 # S = [a11  a12]

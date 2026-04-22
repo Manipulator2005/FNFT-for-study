@@ -4,6 +4,8 @@ using LinearAlgebra
 using StaticArrays
 include("../include/Polynomials.jl")
 include("../include/S_matrix.jl")
+using .Polynomials
+using .SMatrix
 
 export FNFT_AL
 
