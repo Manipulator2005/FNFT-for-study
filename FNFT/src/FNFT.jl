@@ -117,7 +117,8 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
     a = a .* multiplier1 .* multiplier2
     b = b .* multiplier1 .* multiplier2
 
-    #TODO: вычисление дискретного спектра (чем быстрее тем лучше)
+    # TODO: Проблема: fft(...) аллоцирует память внутри хот-цикла. ИСПРАВИТЬ!!!
+    # TODO: вычисление дискретного спектра (чем быстрее тем лучше)
 end
 
 function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}) where {T<:AbstractFloat}
