@@ -1,55 +1,66 @@
-# Polynomials.jl
 module Polynomials
 
 using StaticArrays, FFTW
 
-export PolynomialFixedSize, add!, mul!, set_degree!
+export Polynomial, add!, mul!, set_degree!
 
-mutable struct PolynomialFixedSize{T, N}
-    coeffs::MVector{N, Complex{T}}
-    deg::Int
+mutable struct Polynomial{T<:AbstractFloat}
+    coeffs::Vector{Complex{T}}
+    deg::Int32 # NOTE: length(coeffs) = deg + 1
 end
 
-# empty constructor
-function PolynomialFixedSize{T, N}() where {T, N}
-    data = MVector{N, Complex{T}}(zeros(Complex{T}, N))
-    return PolynomialFixedSize{T, N}(data, -1)
+# Polynomial constructor
+Polynomial(coeffs, deg) = Polynomial(coeffs, deg)
+
+# empty constructor with preallocated coefficients
+function Polynomial_empty_with_degree(deg::Int32, T::Type{<:AbstractFloat})
+    data = zeros(Complex{T}, deg + 1) # initialize to zero
+    return Polynomial{T}(data, deg)
 end
 
-function set_degree!(p::PolynomialFixedSize{T, N}, deg::Int) where {T, N}
+function set_degree!(p::Polynomial{T}, deg::Int32) where {T<:AbstractFloat}
     p.deg = deg
     return p
 end
 
-function scale!(scalar::Complex{T}, p::PolynomialFixedSize{T, N}) where {T, N}
+function scale!(scalar::Complex{T}, p::Polynomial{T}) where {T<:AbstractFloat}
     @inbounds for i in 1:p.deg+1
         p.coeffs[i] *= scalar
     end
     return p
 end
 
-function add!(C::PolynomialFixedSize{T, N},
-              A::PolynomialFixedSize{T, N},
-              B::PolynomialFixedSize{T, N}) where {T, N}
+function add!(C::Polynomial{T},
+              A::Polynomial{T},
+              B::Polynomial{T}) where {T<:AbstractFloat}
     C.deg = max(A.deg, B.deg)
-    @inbounds for i in 1:C.deg+1
+    @inbounds for i in 1:min(A.deg, B.deg)+1
         C.coeffs[i] = A.coeffs[i] + B.coeffs[i]
+    end
+    if A.deg > B.deg
+        @inbounds for i in B.deg+2:A.deg+1
+            C.coeffs[i] = A.coeffs[i]
+        end
+    elseif B.deg > A.deg
+        @inbounds for i in A.deg+2:B.deg+1
+            C.coeffs[i] = B.coeffs[i]
+        end
     end
     return C
 end
 
-function mul!(C::PolynomialFixedSize{T, N},
-              A::PolynomialFixedSize{T, N},
-              B::PolynomialFixedSize{T, N}) where {T, N}
+function mul!(C::Polynomial{T},
+              A::Polynomial{T},
+              B::Polynomial{T}) where {T<:AbstractFloat}
     prod_deg = A.deg + B.deg
-    res_len = min(prod_deg + 1, N)
+    res_len = min(prod_deg + 1, length(C.coeffs))
     C.deg = res_len - 1
     
     L = nextprod([2], prod_deg + 1)
     fftA = fft(A.coeffs, L)
     fftB = fft(B.coeffs, L)
     fftC = fftA .* fftB
-    tmp = real(ifft(fftC))
+    tmp = ifft(fftC)
     
     for i in 1:res_len
         C.coeffs[i] = tmp[i]
