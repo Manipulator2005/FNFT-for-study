@@ -17,19 +17,19 @@ S_matrix(a11, a12, a21, a22) = S_matrix(a11, a12, a21, a22)
 
 # empty matrix with preallocated polynomials of correct degrees
 # an empty pattern for a result of multiplication of m Sₘ matrices
-function S_matrix_empty_m_degree(m::Int32, T::Type{<:AbstractFloat})
-	zero_poly11 = Polynomial_empty_with_degree(Int32(2*m), T)
-	zero_poly12 = Polynomial_empty_with_degree(Int32(2*m - 1), T)
-	zero_poly21 = Polynomial_empty_with_degree(Int32(2*m - 1), T)
-	zero_poly22 = Polynomial_empty_with_degree(Int32(2*m - 2), T)
+function S_matrix_empty_m_degree(m::Int, T::Type{<:AbstractFloat})
+	zero_poly11 = Polynomial_empty_with_degree(Int(2*m), T)
+	zero_poly12 = Polynomial_empty_with_degree(Int(2*m - 1), T)
+	zero_poly21 = Polynomial_empty_with_degree(Int(2*m - 1), T)
+	zero_poly22 = Polynomial_empty_with_degree(Int(2*m - 2), T)
 	return S_matrix(zero_poly11, zero_poly12, zero_poly21, zero_poly22)
 end
 
-function mat_set_max_degree!(S::S_matrix{T}, deg::Int32) where {T <: AbstractFloat}
+function mat_set_max_degree!(S::S_matrix{T}, deg::Int) where {T <: AbstractFloat}
 	set_degree!(S.a11, deg)
-	set_degree!(S.a12, Int32(deg - 1))
-	set_degree!(S.a21, Int32(deg - 1))
-	set_degree!(S.a22, Int32(deg - 2))
+	set_degree!(S.a12, Int(deg - 1))
+	set_degree!(S.a21, Int(deg - 1))
+	set_degree!(S.a22, Int(deg - 2))
 	return S
 end
 

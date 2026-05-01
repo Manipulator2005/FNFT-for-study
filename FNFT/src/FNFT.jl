@@ -13,13 +13,13 @@ using .SMatrix
 
 export compute_FNFT_AL
 
-function preallocate_memory(M::Int32, T::Type{<:AbstractFloat})
+function preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	tmp_mat = S_matrix_empty_m_degree(M, T)
 	# ---------------------------------------------------------------
 	# compute the number of matrices at each level of the multiplication tree
 	# example: for M=8, numbers_of_matrices_at_lvl = [8, 4, 2, 1]
-	numbers_of_matrices_at_lvl = Vector{Int32}()
-	n::Int32 = M
+	numbers_of_matrices_at_lvl = Vector{Int}()
+	n::Int = M
 	while n > 1
 		push!(numbers_of_matrices_at_lvl, n)
 		n = (n+1) ÷ 2 # integer division with rounding up
@@ -38,12 +38,14 @@ function preallocate_memory(M::Int32, T::Type{<:AbstractFloat})
 	return buffer, numbers_of_matrices_at_lvl, tmp_mat
 end
 
-function initialize_S_matrices!(signal::AbstractVector{Complex{T}}, ϵ::Float64, buffer::Vector{Vector{S_matrix{T}}}, κ::Int32) where {T <: AbstractFloat}
+function initialize_S_matrices!(signal::AbstractVector{Complex{T}}, ϵ::T, buffer::Vector{Vector{S_matrix{T}}}, κ::Integer) where {T <: AbstractFloat}
 	M = length(signal)
 	for i in 1:M
 		# coeffs[3] is for z^2, coeffs[2] if for z^1, coeffs[1] is for z^0
 		qₘ = signal[i]
-		matrix_coef = 1 / sqrt(1 + κ * ϵ^2 * abs2(qₘ))
+		denom_arg = one(T) + T(κ) * (ϵ * ϵ) * T(abs2(qₘ))
+		denom_safe = ifelse(denom_arg > eps(T), denom_arg, eps(T))
+		matrix_coef = inv(sqrt(denom_safe))
 		buffer[1][i].a11.coeffs[3] = matrix_coef * 1.0
 		buffer[1][i].a12.coeffs[2] = matrix_coef * ϵ * qₘ
 		buffer[1][i].a21.coeffs[2] = matrix_coef * (-κ) * (ϵ * conj(qₘ))
@@ -55,10 +57,10 @@ end
 # Complexity: O(N log^2 N)
 # is used for size of signal vector as a POW OF 2
 function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_matrix{T}}},
-	numbers_of_matrices_at_lvl::Vector{Int32}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
-	M = Int32(length(signal))
+	numbers_of_matrices_at_lvl::Vector{Int}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
+	M = length(signal)
 	# preallocate memory for fft
-	ws = FFTWorkspace(T, 4 * M + 1)
+	ws = FFTWorkspace(T, 1)
 	# multiplication
 	for i in 2:length(numbers_of_matrices_at_lvl)
 		# set the degree of the temporary polynomial for correct polynomial multiplication
@@ -71,28 +73,57 @@ function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_
 end
 
 # Chirp Z-Transform algorithm
-function czt(coefs::AbstractVector{Complex{T}}, α::Complex{T}, c::Complex{T}, N::Int32) where {T <: AbstractFloat}
+function czt(coefs::AbstractVector{Complex{T}}, α::Complex{T}, c::Complex{T}, N::Int) where {T <: AbstractFloat}
 	M = length(coefs)
-	y = zeros(Complex{T}, M)
-	for n in 0:(M-1)
-		y[n+1] = coefs[n+1] * α^(-n) * c^(-(n^2) / 2)
+	if M == 0 || N <= 0
+		return Complex{T}[]
 	end
+
+	max_abs_n = max(M - 1, N - 1)
+	chirp = Vector{Complex{T}}(undef, max_abs_n + 1)
+	chirp[1] = one(Complex{T})
+	if max_abs_n > 0
+		c_half = sqrt(c)
+		c_pow_n = one(Complex{T})
+		g = one(Complex{T})
+		@inbounds for n in 0:(max_abs_n - 1)
+			g *= c_half * c_pow_n
+			chirp[n + 2] = g
+			c_pow_n *= c
+		end
+	end
+
+	y = Vector{Complex{T}}(undef, M)
+	alpha_inv = inv(α)
+	alpha_inv_pow = one(Complex{T})
+	@inbounds for n in 0:(M - 1)
+		y[n + 1] = coefs[n + 1] * alpha_inv_pow / chirp[n + 1]
+		alpha_inv_pow *= alpha_inv
+	end
+
 	vlen = M + N - 1
-	v = zeros(Complex{T}, vlen)
-	for n in (-(M-1)):(N-1)
-		v[n+M] = c^((n^2) / 2)
+	v = Vector{Complex{T}}(undef, vlen)
+	@inbounds for n in (-(M - 1)):(N - 1)
+		v[n + M] = chirp[abs(n) + 1]
 	end
-	# FFT 
+
+	# FFT
 	L = nextprod([2], M + vlen - 1)
-	y_pad = zeros(Complex{T}, L);
+	y_pad = zeros(Complex{T}, L)
 	y_pad[1:M] .= y
-	v_pad = zeros(Complex{T}, L);
+	v_pad = zeros(Complex{T}, L)
 	v_pad[1:vlen] .= v
-	conv = ifft(fft(y_pad) .* fft(v_pad))
+
+	fft!(y_pad)
+	fft!(v_pad)
+	@inbounds for i in 1:L
+		y_pad[i] *= v_pad[i]
+	end
+	ifft!(y_pad)
 
 	result = zeros(Complex{T}, N)
-	for k in 0:(N-1)
-		result[k+1] = c^(-(k^2) / 2) * conv[M+k]
+	@inbounds for k in 0:(N - 1)
+		result[k + 1] = y_pad[M + k] / chirp[k + 1]
 	end
 	return result
 end
@@ -100,9 +131,9 @@ end
 # Implementation of the FNFT using the AL method
 # Complexity: O(N log^2 N)
 function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T},
-	Δζ::Complex{T}, buffer::Vector{Vector{S_matrix{T}}}, numbers_of_matrices_at_lvl::Vector{Int32},
-	tmp_mat::S_matrix{T}, κ::Int32) where {T <: AbstractFloat}
-	N = Int32(length(signal))
+	Δζ::Complex{T}, buffer::Vector{Vector{S_matrix{T}}}, numbers_of_matrices_at_lvl::Vector{Int},
+	tmp_mat::S_matrix{T}, κ::Integer) where {T <: AbstractFloat}
+	N = length(signal)
 	ϵ = (T₂ - T₁) / (N - 1)
 	# memory is already preallocated
 	# BUFFER INITIALIZATION
@@ -119,7 +150,7 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 	# z = exp(im * (ζ₁ + m*Δζ) * ϵ) = exp(im*ζ₁*ϵ) * (exp(im*Δζ*ϵ))^m
 	α = exp(im*ζ₁*ϵ)
 	c = exp(im*Δζ*ϵ)
-	hp = Int32(N)
+	hp = N
 
 	a::Vector{Complex{T}} = czt(S.a11.coeffs[1:(S.a11.deg+1)], α, c, hp)
 	b::Vector{Complex{T}} = czt(S.a21.coeffs[1:(S.a21.deg+1)], α, c, hp)
@@ -131,21 +162,32 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 	# b = b ./ Z
 
 	# phase move
-	ζ_vals = ζ₁ .+ (0:(hp-1)) .* Δζ
-	phase_a = @. exp(im * ζ_vals * (T₂ - T₁))
-	phase_b = @. exp(im * ζ_vals * (-T₂ - T₁))
-	a .*= phase_a
-	b .*= phase_b
+	phase_a = exp(im * ζ₁ * (T₂ - T₁))
+	phase_b = exp(im * ζ₁ * (-T₂ - T₁))
+	phase_a_step = exp(im * Δζ * (T₂ - T₁))
+	phase_b_step = exp(im * Δζ * (-T₂ - T₁))
+	@inbounds for k in 1:hp
+		a[k] *= phase_a
+		b[k] *= phase_b
+		phase_a *= phase_a_step
+		phase_b *= phase_b_step
+	end
 
-	ρ = b ./ a
+	ρ = similar(b)
+	τ2 = eps(T)
+	@inbounds for k in eachindex(a)
+		# Regularized ratio b/a to avoid spikes near zeros of a.
+		den = abs2(a[k]) + τ2
+		ρ[k] = b[k] * conj(a[k]) / den
+	end
 
 	return ρ
 
 	# TODO: вычисление дискретного спектра (чем быстрее тем лучше)
 end
 
-function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Int32) where {T <: AbstractFloat}
-	M::Int32 = Int32(length(signal))
+function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer) where {T <: AbstractFloat}
+	M::Int = length(signal)
 	# BUFFERS PREALLOCATION
 	# there are: matrices in buffer; we use divide and conquer strategy for
 	# matrices multiplication, so there are several levels of matrices that we multiply;
