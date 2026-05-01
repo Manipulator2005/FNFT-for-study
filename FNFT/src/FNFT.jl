@@ -13,6 +13,27 @@ using .SMatrix
 
 export compute_FNFT_AL
 
+function upsample_signal_linear(signal::AbstractVector{Complex{T}}, factor::Int) where {T <: AbstractFloat}
+	if factor <= 1
+		return collect(signal)
+	end
+	N = length(signal)
+	Nf = N * factor
+	out = Vector{Complex{T}}(undef, Nf)
+	scale = (N - 1) / (Nf - 1)
+	@inbounds for i in 1:Nf
+		x = (i - 1) * scale
+		j = floor(Int, x) + 1
+		if j >= N
+			out[i] = signal[end]
+		else
+			w = T(x - (j - 1))
+			out[i] = signal[j] * (one(T) - w) + signal[j + 1] * w
+		end
+	end
+	return out
+end
+
 function preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	tmp_mat = S_matrix_empty_m_degree(M, T)
 	# ---------------------------------------------------------------
@@ -38,12 +59,27 @@ function preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	return buffer, numbers_of_matrices_at_lvl, tmp_mat
 end
 
+function copy_polynomial!(dst::Polynomial{T}, src::Polynomial{T}) where {T <: AbstractFloat}
+	dst.deg = src.deg
+	@inbounds copyto!(dst.coeffs, 1, src.coeffs, 1, src.deg + 1)
+	return dst
+end
+
+function copy_s_matrix!(dst::S_matrix{T}, src::S_matrix{T}) where {T <: AbstractFloat}
+	copy_polynomial!(dst.a11, src.a11)
+	copy_polynomial!(dst.a12, src.a12)
+	copy_polynomial!(dst.a21, src.a21)
+	copy_polynomial!(dst.a22, src.a22)
+	return dst
+end
+
 function initialize_S_matrices!(signal::AbstractVector{Complex{T}}, ϵ::T, buffer::Vector{Vector{S_matrix{T}}}, κ::Integer) where {T <: AbstractFloat}
 	M = length(signal)
 	for i in 1:M
 		# coeffs[3] is for z^2, coeffs[2] if for z^1, coeffs[1] is for z^0
 		qₘ = signal[i]
-		denom_arg = one(T) + T(κ) * (ϵ * ϵ) * T(abs2(qₘ))
+		# AL normalization: 1 / sqrt(1 - κ * ϵ^2 * |q|^2)
+		denom_arg = one(T) - T(κ) * (ϵ * ϵ) * T(abs2(qₘ))
 		denom_safe = ifelse(denom_arg > eps(T), denom_arg, eps(T))
 		matrix_coef = inv(sqrt(denom_safe))
 		buffer[1][i].a11.coeffs[3] = matrix_coef * 1.0
@@ -63,11 +99,17 @@ function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_
 	ws = FFTWorkspace(T, 1)
 	# multiplication
 	for i in 2:length(numbers_of_matrices_at_lvl)
-		# set the degree of the temporary polynomial for correct polynomial multiplication
-		# mat_set_max_degree!(tmp_mat, Int32(2 * numbers_of_matrices_at_lvl[end-i+2]))
-		# S(z) = Sₘ(z) * ... * S₁(z)
-		for k in ((numbers_of_matrices_at_lvl[i-1]+1)÷2):-1:1
-			SMatrix.matmul!(buffer[i][k], buffer[i-1][2*k], buffer[i-1][2*k-1], tmp_mat, ws)
+		prev_n = numbers_of_matrices_at_lvl[i-1]
+		curr_n = numbers_of_matrices_at_lvl[i]
+		for k in 1:curr_n
+			left = 2 * k - 1
+			right = left + 1
+			if right <= prev_n
+				SMatrix.matmul!(buffer[i][k], buffer[i-1][right], buffer[i-1][left], tmp_mat, ws)
+			else
+				# Odd tail at previous level: propagate matrix unchanged.
+				copy_s_matrix!(buffer[i][k], buffer[i-1][left])
+			end
 		end
 	end
 end
@@ -132,7 +174,7 @@ end
 # Complexity: O(N log^2 N)
 function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T},
 	Δζ::Complex{T}, buffer::Vector{Vector{S_matrix{T}}}, numbers_of_matrices_at_lvl::Vector{Int},
-	tmp_mat::S_matrix{T}, κ::Integer) where {T <: AbstractFloat}
+	tmp_mat::S_matrix{T}, κ::Integer, hp::Int) where {T <: AbstractFloat}
 	N = length(signal)
 	ϵ = (T₂ - T₁) / (N - 1)
 	# memory is already preallocated
@@ -150,8 +192,6 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 	# z = exp(im * (ζ₁ + m*Δζ) * ϵ) = exp(im*ζ₁*ϵ) * (exp(im*Δζ*ϵ))^m
 	α = exp(im*ζ₁*ϵ)
 	c = exp(im*Δζ*ϵ)
-	hp = N
-
 	a::Vector{Complex{T}} = czt(S.a11.coeffs[1:(S.a11.deg+1)], α, c, hp)
 	b::Vector{Complex{T}} = czt(S.a21.coeffs[1:(S.a21.deg+1)], α, c, hp)
 
@@ -186,19 +226,55 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 	# TODO: вычисление дискретного спектра (чем быстрее тем лучше)
 end
 
-function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer) where {T <: AbstractFloat}
-	M::Int = length(signal)
-	# BUFFERS PREALLOCATION
-	# there are: matrices in buffer; we use divide and conquer strategy for
-	# matrices multiplication, so there are several levels of matrices that we multiply;
-	# the numbers of matrices at each level is in the Vector numbers_of_matrices_at_lvl;
-	# tmp_mat is for temporary matrix that will be used during matrix multiplication
-	# NOTE: see function matmul!(C::S_matrix{T}, A::S_matrix{T}, B::S_matrix{T}, tmp_mat::S_matrix{T})
-	# in include/S_matrix.jl
+function convention_transform_kappa_minus_one!(ρ::AbstractVector{Complex{T}}) where {T <: AbstractFloat}
+	N = length(ρ)
+	@inbounds for i in 1:(N ÷ 2)
+		j = N - i + 1
+		li = -conj(ρ[j])
+		rj = -conj(ρ[i])
+		ρ[i] = li
+		ρ[j] = rj
+	end
+	if isodd(N)
+		mid = (N + 1) ÷ 2
+		ρ[mid] = -conj(ρ[mid])
+	end
+	return ρ
+end
+
+function compute_fnft_with_refine(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer, refine::Int) where {T <: AbstractFloat}
+	M0 = length(signal)
+	signal_eff = upsample_signal_linear(signal, refine)
+	M = length(signal_eff)
 	buffer, numbers_of_matrices_at_lvl, tmp_mat = preallocate_memory(M, T)
-	# CALL FNFT_AL_cont
-	ρ = FNFT_AL_cont(signal, T₁, T₂, ζ₁, ζ₂, Δζ, buffer, numbers_of_matrices_at_lvl, tmp_mat, κ)
-	ζ_vals = ζ₁ .+ (0:(length(signal)-1)) .* Δζ
+	ρ = FNFT_AL_cont(signal_eff, T₁, T₂, ζ₁, ζ₂, Δζ, buffer, numbers_of_matrices_at_lvl, tmp_mat, κ, M0)
+	if κ == -1
+		convention_transform_kappa_minus_one!(ρ)
+	end
+	return ρ
+end
+
+function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer; refine_factor::Int=0, second_order::Bool=false) where {T <: AbstractFloat}
+	M0::Int = length(signal)
+	refine_coarse = if refine_factor > 0
+		refine_factor
+	elseif κ == 1
+		16
+	else
+		16
+	end
+	refine_coarse = max(1, refine_coarse)
+
+	ρ = compute_fnft_with_refine(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ, refine_coarse)
+	if second_order
+		refine_fine = 2 * refine_coarse
+		ρ_fine = compute_fnft_with_refine(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ, refine_fine)
+		@inbounds for i in eachindex(ρ)
+			ρ[i] = 2 * ρ_fine[i] - ρ[i]
+		end
+	end
+
+	ζ_vals = ζ₁ .+ (0:(M0-1)) .* Δζ
 	return ρ, ζ_vals
 end
 
