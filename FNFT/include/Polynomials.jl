@@ -29,23 +29,33 @@ function scale!(scalar::Complex{T}, p::Polynomial{T}) where {T <: AbstractFloat}
 	return p
 end
 
-function add!(C::Polynomial{T},
-	A::Polynomial{T},
-	B::Polynomial{T}) where {T <: AbstractFloat}
-	C.deg = max(A.deg, B.deg)
-	@inbounds for i in 1:(min(A.deg, B.deg)+1)
-		C.coeffs[i] = A.coeffs[i] + B.coeffs[i]
-	end
-	if A.deg > B.deg
-		@inbounds for i in (B.deg+2):(A.deg+1)
-			C.coeffs[i] = A.coeffs[i]
-		end
-	elseif B.deg > A.deg
-		@inbounds for i in (A.deg+2):(B.deg+1)
-			C.coeffs[i] = B.coeffs[i]
-		end
-	end
-	return C
+function add!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}) where {T <: AbstractFloat}
+    min_deg = min(A.deg, B.deg)
+    # Компенсационное суммирование для общей части
+    @inbounds for i in 1:(min_deg+1)
+        x = A.coeffs[i]
+        y = B.coeffs[i]
+        sum_hi = x + y
+        # Оцениваем ошибку округления (упорядочиваем по модулю)
+        if abs(x) > abs(y)
+            err = (sum_hi - x) - y
+        else
+            err = (sum_hi - y) - x
+        end
+        C.coeffs[i] = sum_hi + err   # добавляем скомпенсированную ошибку
+    end
+    # Хвост
+    if A.deg > B.deg
+        @inbounds for i in (B.deg+2):(A.deg+1)
+            C.coeffs[i] = A.coeffs[i]
+        end
+    elseif B.deg > A.deg
+        @inbounds for i in (A.deg+2):(B.deg+1)
+            C.coeffs[i] = B.coeffs[i]
+        end
+    end
+    C.deg = max(A.deg, B.deg)
+    return C
 end
 
 function mul!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}, ws::FFTWorkspace{T}) where {T <: AbstractFloat}
