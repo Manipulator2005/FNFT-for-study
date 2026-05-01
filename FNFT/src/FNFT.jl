@@ -46,7 +46,7 @@ function initialize_S_matrices!(signal::AbstractVector{Complex{T}}, ϵ::Float64,
 		matrix_coef = 1 / sqrt(1 + κ * ϵ^2 * abs2(qₘ))
 		buffer[1][i].a11.coeffs[3] = matrix_coef * 1.0
 		buffer[1][i].a12.coeffs[2] = matrix_coef * ϵ * qₘ
-		buffer[1][i].a21.coeffs[2] = matrix_coef * κ * (ϵ * conj(qₘ))
+		buffer[1][i].a21.coeffs[2] = matrix_coef * -κ * (ϵ * conj(qₘ))
 		buffer[1][i].a22.coeffs[1] = matrix_coef * 1.0
 	end
 end
@@ -116,26 +116,37 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 
 	# CHIRP-Z ALGORITHM TO COMPUTE b(z) AND a(z)
 	# on the grid [ζ₁, ζ₂] with interval Δζ
+	# z = exp(im * (ζ₁ + m*Δζ) * ϵ) = exp(im*ζ₁*ϵ) * (exp(im*Δζ*ϵ))^m
 	α = exp(im*ζ₁*ϵ)
 	c = exp(im*Δζ*ϵ)
 	hp = Int32(N)
 
-	a = czt(S.a11.coeffs[1:(S.a11.deg+1)], α, c, hp)
-	b = czt(S.a12.coeffs[1:(S.a12.deg+1)], α, c, hp)
+	a::Vector{Complex{T}} = czt(S.a11.coeffs[1:(S.a11.deg+1)], α, c, hp)
+	b::Vector{Complex{T}} = czt(S.a12.coeffs[1:(S.a12.deg+1)], α, c, hp)
 
-	# деление на Z убираем
-	# Z = czt(denom, ...)   – больше не нужно
+	denom = zeros(Complex{T}, N + 1)
+	denom[N+1] = 1
+	Z::Vector{Complex{T}} = czt(denom, α, c, hp)
+	a = a ./ Z
+	b = b ./ Z
 
+	# phase move
 	ζ_vals = ζ₁ .+ (0:(hp-1)) .* Δζ
-	phase_a = @. exp(im * ζ_vals * T₂)
+	phase_a = @. exp(im * ζ_vals * T₂) * exp(-im * ζ_vals * T₁)
 	phase_b = @. exp(-im * ζ_vals * T₂)
 	a .*= phase_a
 	b .*= phase_b
 
 	ρ = b ./ a
+
+	for i in 1:length(ρ)
+		if abs(ρ[i]) > 0.5
+			println("Large ρ: λ = ", ζ_vals[i], " |a| = ", abs(a[i]), " |b| = ", abs(b[i]))
+		end
+	end
+
 	return ρ
 
-	# TODO: Проблема: fft(...) аллоцирует память внутри хот-цикла. ИСПРАВИТЬ!!!
 	# TODO: вычисление дискретного спектра (чем быстрее тем лучше)
 end
 
