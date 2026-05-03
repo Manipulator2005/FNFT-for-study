@@ -1,6 +1,6 @@
 module SMatrix
 using ..Polynomials, ..FFT_setup
-export S_matrix, S_matrix_empty_m_degree, mat_set_max_degree!, matmul!
+export S_matrix, S_matrix_empty_m_degree, mat_set_max_degree!, matmul!, copy_s_matrix!
 
 # Matrix of polynomials:
 # S = [a11  a12]
@@ -31,6 +31,14 @@ function mat_set_max_degree!(S::S_matrix{T}, deg::Int) where {T <: AbstractFloat
 	set_degree!(S.a21, Int(deg - 1))
 	set_degree!(S.a22, Int(deg - 2))
 	return S
+end
+
+function copy_s_matrix!(dst::S_matrix{T}, src::S_matrix{T}) where {T <: AbstractFloat}
+	copy_polynomial!(dst.a11, src.a11)
+	copy_polynomial!(dst.a12, src.a12)
+	copy_polynomial!(dst.a21, src.a21)
+	copy_polynomial!(dst.a22, src.a22)
+	return dst
 end
 
 # In-place multiplication: C = A * B

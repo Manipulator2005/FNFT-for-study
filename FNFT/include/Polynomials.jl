@@ -1,7 +1,7 @@
 module Polynomials
 using FFTW, ..FFT_setup
 
-export Polynomial, add!, mul!, set_degree!, Polynomial_empty_with_degree
+export Polynomial, add!, mul!, set_degree!, Polynomial_empty_with_degree, copy_polynomial!, czt
 
 mutable struct Polynomial{T <: AbstractFloat}
 	coeffs::Vector{Complex{T}}
@@ -30,6 +30,12 @@ function scale!(scalar::Complex{T}, p::Polynomial{T}) where {T <: AbstractFloat}
 end
 
 function add!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}) where {T <: AbstractFloat}
+    need = max(A.deg, B.deg) + 1
+    if need > 0 && length(C.coeffs) < need
+        oldlen = length(C.coeffs)
+        resize!(C.coeffs, need)
+        fill!(view(C.coeffs, (oldlen + 1):need), zero(Complex{T}))
+    end
     min_deg = min(A.deg, B.deg)
     @inbounds for i in 1:(min_deg+1)
         x = A.coeffs[i]
@@ -54,11 +60,7 @@ function mul!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}, ws::FFTWorks
 	lenA = A.deg + 1
 	lenB = B.deg + 1
 	prod_deg = A.deg + B.deg
-	res_len = min(prod_deg + 1, length(C.coeffs))
-	if res_len <= 0
-		C.deg = -1
-		return C
-	end
+	res_len = prod_deg + 1
 
 	# For small sizes, direct convolution is faster than FFT and often more accurate.
 	if lenA * lenB <= 4096
@@ -104,6 +106,68 @@ function mul!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}, ws::FFTWorks
 	C.deg = res_len - 1
 
 	return C
+end
+
+function copy_polynomial!(dst::Polynomial{T}, src::Polynomial{T}) where {T <: AbstractFloat}
+	dst.deg = src.deg
+	@inbounds copyto!(dst.coeffs, 1, src.coeffs, 1, src.deg + 1)
+	return dst
+end
+
+# Chirp Z-Transform algorithm
+function czt(coefs::AbstractVector{Complex{T}}, α::Complex{T}, c::Complex{T}, N::Int) where {T <: AbstractFloat}
+	M = length(coefs)
+	if M == 0 || N <= 0
+		return Complex{T}[]
+	end
+
+	max_abs_n = max(M - 1, N - 1)
+	chirp = Vector{Complex{T}}(undef, max_abs_n + 1)
+	chirp[1] = one(Complex{T})
+	if max_abs_n > 0
+		c_half = sqrt(c)
+		c_pow_n = one(Complex{T})
+		g = one(Complex{T})
+		@inbounds for n in 0:(max_abs_n - 1)
+			g *= c_half * c_pow_n
+			chirp[n + 2] = g
+			c_pow_n *= c
+		end
+	end
+
+	y = Vector{Complex{T}}(undef, M)
+	alpha_inv = inv(α)
+	alpha_inv_pow = one(Complex{T})
+	@inbounds for n in 0:(M - 1)
+		y[n + 1] = coefs[n + 1] * alpha_inv_pow / chirp[n + 1]
+		alpha_inv_pow *= alpha_inv
+	end
+
+	vlen = M + N - 1
+	v = Vector{Complex{T}}(undef, vlen)
+	@inbounds for n in (-(M - 1)):(N - 1)
+		v[n + M] = chirp[abs(n) + 1]
+	end
+
+	# FFT
+	L = nextprod([2], M + vlen - 1)
+	y_pad = zeros(Complex{T}, L)
+	y_pad[1:M] .= y
+	v_pad = zeros(Complex{T}, L)
+	v_pad[1:vlen] .= v
+
+	fft!(y_pad)
+	fft!(v_pad)
+	@inbounds for i in 1:L
+		y_pad[i] *= v_pad[i]
+	end
+	ifft!(y_pad)
+
+	result = zeros(Complex{T}, N)
+	@inbounds for k in 0:(N - 1)
+		result[k + 1] = y_pad[M + k] / chirp[k + 1]
+	end
+	return result
 end
 
 end # module Polynomials
