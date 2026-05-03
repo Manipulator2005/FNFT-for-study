@@ -56,7 +56,7 @@ end
 # Complexity: O(N log^2 N)
 # is used for size of signal vector as a POW OF 2
 function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_matrix{T}}},
-	numbers_of_matrices_at_lvl::Vector{Int}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
+			        numbers_of_matrices_at_lvl::Vector{Int}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
 	M = length(signal)
 	# preallocate memory for fft, we use 1 here and it will increased
 	# see function ensure_workspace_length! in module FFT_setup
@@ -64,10 +64,15 @@ function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_
 	# multiplication
 	for i in 2:length(numbers_of_matrices_at_lvl)
 		curr_n = numbers_of_matrices_at_lvl[i]
+		prev_n = numbers_of_matrices_at_lvl[i - 1]
 		for k in 1:curr_n
 			left = 2 * k - 1
 			right = left + 1
+			if right <= prev_n
 				SMatrix.matmul!(buffer[i][k], buffer[i-1][right], buffer[i-1][left], tmp_mat, ws)
+			else
+				SMatrix.copy_s_matrix!(buffer[i][k], buffer[i-1][left])
+			end
 		end
 	end
 end
@@ -75,8 +80,8 @@ end
 # Implementation of the FNFT using the AL method
 # Complexity: O(N log^2 N)
 function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T},
-	Δζ::Complex{T}, buffer::Vector{Vector{S_matrix{T}}}, numbers_of_matrices_at_lvl::Vector{Int},
-	tmp_mat::S_matrix{T}, κ::Integer, hp::Int) where {T <: AbstractFloat}
+					  Δζ::Complex{T}, buffer::Vector{Vector{S_matrix{T}}}, numbers_of_matrices_at_lvl::Vector{Int},
+					  tmp_mat::S_matrix{T}, κ::Integer, hp::Int) where {T <: AbstractFloat}
 	N = length(signal)
 	ϵ = (T₂ - T₁) / (N - 1)
 	# memory is already preallocated
@@ -126,8 +131,24 @@ function FNFT_AL_cont(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ�
 	return ρ
 end
 
+"""Piecewise-linear upsampling on `[T₁,T₂]` to length `Nnew` (for Richardson extrapolation)."""
+function linear_upsample_uniform(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, Nnew::Int) where {T <: AbstractFloat}
+	Nold = length(signal)
+	eps_old = (T₂ - T₁) / (Nold - 1)
+	out = Vector{Complex{T}}(undef, Nnew)
+	inv_nm1 = one(T) / T(Nnew - 1)
+	@inbounds for it in 1:Nnew
+		t = T₁ + T(it - 1) * (T₂ - T₁) * inv_nm1
+		x = (t - T₁) / eps_old + one(T)
+		j = clamp(floor(Int, x), 1, Nold - 1)
+		g = clamp(T(x - j), zero(T), one(T))
+		out[it] = (one(T) - g) * signal[j] + g * signal[j + 1]
+	end
+	return out
+end
+
 function convention_transform_kappa_minus_one!(ρ::AbstractVector{Complex{T}}) where {T <: AbstractFloat}
-	N = length(ρ)
+											   N = length(ρ)
 	@inbounds for i in 1:(N ÷ 2)
 		j = N - i + 1
 		li = -conj(ρ[j])
@@ -142,14 +163,29 @@ function convention_transform_kappa_minus_one!(ρ::AbstractVector{Complex{T}}) w
 	return ρ
 end
 
-function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer) where {T <: AbstractFloat}
-	M0::Int = length(signal)
-	buffer, numbers_of_matrices_at_lvl, tmp_mat = preallocate_memory(M0, T)
-	ρ = FNFT_AL_cont(signal, T₁, T₂, ζ₁, ζ₂, Δζ, buffer, numbers_of_matrices_at_lvl, tmp_mat, κ, M0)
+"""Discrete AL forward NFT. Use `richardson=true` for Richardson extrapolation `ρ ← 2ρ_{ε/2} − ρ_ε` on the same ζ-grid (`hp = length(signal)`), with a refined uniform linear upsampling to length `2N−1`."""
+function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
+						 richardson::Bool = true) where {T <: AbstractFloat}
+	M₀::Int = length(signal)
+	if !richardson
+		buffer, numbers_of_matrices_at_lvl, tmp_mat = preallocate_memory(M₀, T)
+		ρ = FNFT_AL_cont(signal, T₁, T₂, ζ₁, ζ₂, Δζ, buffer, numbers_of_matrices_at_lvl, tmp_mat, κ, M₀)
+	else
+		Mfine = 2 * M₀ - 1
+		sig_fine = linear_upsample_uniform(signal, T₁, T₂, Mfine)
+		buf_c, lvl_c, tmp_c = preallocate_memory(M₀, T)
+		buf_f, lvl_f, tmp_f = preallocate_memory(Mfine, T)
+		ρ_c = FNFT_AL_cont(signal, T₁, T₂, ζ₁, ζ₂, Δζ, buf_c, lvl_c, tmp_c, κ, M₀)
+		ρ_f = FNFT_AL_cont(sig_fine, T₁, T₂, ζ₁, ζ₂, Δζ, buf_f, lvl_f, tmp_f, κ, M₀)
+		ρ = similar(ρ_c)
+		@inbounds for i in eachindex(ρ)
+			ρ[i] = 2 * ρ_f[i] - ρ_c[i]
+		end
+	end
 	if κ == -1
 		convention_transform_kappa_minus_one!(ρ)
 	end
-	ζ_vals = ζ₁ .+ (0:(M0-1)) .* Δζ
+	ζ_vals = ζ₁ .+ (0:(M₀-1)) .* Δζ
 	return ρ, ζ_vals
 end
 
