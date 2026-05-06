@@ -30,12 +30,6 @@ function scale!(scalar::Complex{T}, p::Polynomial{T}) where {T <: AbstractFloat}
 end
 
 function add!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}) where {T <: AbstractFloat}
-    need = max(A.deg, B.deg) + 1
-    if need > 0 && length(C.coeffs) < need
-        oldlen = length(C.coeffs)
-        resize!(C.coeffs, need)
-        fill!(view(C.coeffs, (oldlen + 1):need), zero(Complex{T}))
-    end
     min_deg = min(A.deg, B.deg)
     @inbounds for i in 1:(min_deg+1)
         x = A.coeffs[i]
@@ -61,7 +55,6 @@ function mul!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}, ws::FFTWorks
 	lenB = B.deg + 1
 	prod_deg = A.deg + B.deg
 	res_len = prod_deg + 1
-
 	# For small sizes, direct convolution is faster than FFT and often more accurate.
 	if lenA * lenB <= 4096
 		fill!(view(C.coeffs, 1:res_len), zero(Complex{T}))
