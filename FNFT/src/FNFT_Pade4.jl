@@ -4,7 +4,7 @@ include(joinpath(@__DIR__, "..", "include", "fft_setup.jl"))
 using .FFT_setup: FFTWorkspace
 
 include(joinpath(@__DIR__, "..", "include", "Polynomials.jl"))
-using .Polynomials: Polynomial, Polynomial_empty_with_degree, czt
+using .Polynomials: Polynomial, Polynomial_empty_with_degree
 
 include(joinpath(@__DIR__, "..", "include", "S_matrix.jl"))
 using .SMatrix: S_matrix, copy_s_matrix!, matmul!
@@ -12,7 +12,12 @@ using .SMatrix: S_matrix, copy_s_matrix!, matmul!
 include(joinpath(@__DIR__, "Schemes_Z.jl"))
 import .SchemesZ
 
-export compute_FNFT_Pade4, FNFT_Pade4_compute_derivative_storage, FNFT_Pade4_preallocate_memory, FNFT_Pade4_initialize_S_matrices!, FNFT_Pade4_compute_S!
+using NFFT: plan_nfft
+using FFTW: fft, ifft
+
+export compute_FNFT_Pade4,
+       FNFT_Pade4_compute_derivative_storage, FNFT_Pade4_preallocate_memory,
+       FNFT_Pade4_initialize_S_matrices!, FNFT_Pade4_compute_S!
 
 mutable struct DerivStorage{T <: AbstractFloat}
 	q0::Vector{Complex{T}}
@@ -139,7 +144,90 @@ end
 	Complex{T}[c0, c1, c2, c3]
 end
 
-function derivatives_5pt(qm2, qm1, q0, qp1, qp2, τ::T) where {T <: AbstractFloat}
+"""
+`_midpoints_via_fft(signal, τ)` — спектральная интерполяция значений `q` и
+производных `q⁽¹⁾..q⁽⁴⁾` в мидлоты `t_{k+0.5}, k=1..N-1` через FFT-свёртку
+(sinc-ядро). Возвращает 5 массивов длины `N-1`.
+
+**Идея.** Для дискретного периодического сигнала `q[k] = q(t_k)` имеется
+тригонометрическая интерполяция `q(t) = (1/N) Σ_m Q_m · exp(i·k_m·t)` с
+`k_m = 2π·m̂/(N·τ)` (где `m̂ = m` при `m ≤ N/2`, иначе `m̂ = m - N`). Тогда:
+
+* **Значение в мидлоте**: `q(t_k + τ/2) = IFFT[Q_m · exp(i·π·m̂/N)][k]`.
+* **Производная порядка `n` в мидлоте**: `q⁽ⁿ⁾(t_k + τ/2) = IFFT[Q_m · (i·k_m)ⁿ · exp(i·π·m̂/N)][k]`.
+
+Стоимость: 1 FFT + 5 IFFT длины `N` → `O(N log N)`. Точность: для гладкого
+**квази-периодического** сигнала (с почти-нулевыми хвостами или с равными
+граничными значениями) — экспоненциально малая (super-algebraic). Для сигналов
+со скачком на периодическом wrap-е (`signal[N] ≠ signal[1]`) — у границ
+проявляется Гиббс O(1/k); это, например, Test 3 Ex2.
+
+Заменяет O(τ²)-усреднение `(q[k]+q[k+1])/2`, которое доминировало в полной
+ошибке схемы Padé n=4.
+
+Особый случай: для чётных `N` нулим Nyquist-моду (`m = N/2`) во избежание
+неоднозначности знака `m̂ = ±N/2` после полу-шага сдвига.
+"""
+function _midpoints_via_fft(signal::AbstractVector{Complex{T}}, τ::T) where {T <: AbstractFloat}
+	N = length(signal)
+	M = N - 1
+	Q = fft(Vector{Complex{T}}(signal))
+
+	Qm  = Vector{Complex{T}}(undef, N)
+	Q1m = similar(Qm); Q2m = similar(Qm); Q3m = similar(Qm); Q4m = similar(Qm)
+
+	twoπ = T(2π)
+	piT = T(π)
+	@inbounds for j in 1:N
+		m = j - 1
+		# Centered wavenumber: m̂ = m if m ≤ N/2, else m - N.
+		m_signed = m <= N ÷ 2 ? T(m) : T(m - N)
+		is_nyquist = (N % 2 == 0) && (m == N ÷ 2)
+
+		# k_m = 2π·m̂/(N·τ); shift = exp(i·π·m̂/N) — полу-шаг сдвига `τ/2 → πm̂/N`.
+		k_m = twoπ * m_signed / (T(N) * τ)
+		shift = exp(im * piT * m_signed / T(N))
+		ikm = im * k_m
+
+		base = Q[j] * shift
+		v0 = base
+		v1 = base * ikm
+		v2 = v1 * ikm
+		v3 = v2 * ikm
+		v4 = v3 * ikm
+		if is_nyquist
+			# m̂ = ±N/2 неоднозначен — обнуление сохраняет вещественность результата
+			# для вещественных сигналов; для комплексных — устраняет artefact.
+			v0 = zero(Complex{T}); v1 = zero(Complex{T}); v2 = zero(Complex{T})
+			v3 = zero(Complex{T}); v4 = zero(Complex{T})
+		end
+		Qm[j]  = v0; Q1m[j] = v1; Q2m[j] = v2; Q3m[j] = v3; Q4m[j] = v4
+	end
+
+	qm_full  = ifft(Qm)
+	q1m_full = ifft(Q1m)
+	q2m_full = ifft(Q2m)
+	q3m_full = ifft(Q3m)
+	q4m_full = ifft(Q4m)
+
+	# IFFT возвращает значения в `N` точках вида `t_k + τ/2`, k=0..N-1. Нам
+	# нужны мидлоты интервалов `k=1..N-1` (между t_k и t_{k+1}); это первые
+	# `N-1` отсчётов. Последний отсчёт `t_{N-1} + τ/2` лежит за пределами
+	# `[T₁, T₂]` и отбрасывается.
+	qm  = qm_full[1:M]
+	q1m = q1m_full[1:M]
+	q2m = q2m_full[1:M]
+	q3m = q3m_full[1:M]
+	q4m = q4m_full[1:M]
+	return qm, q1m, q2m, q3m, q4m
+end
+
+"""
+`derivatives_5pt(qm2, qm1, q0, qp1, qp2, τ)` — 5-точечный центральный
+конечно-разностный стенсил для производных `q', q'', q''', q''''` в **узле
+сетки**. Порядки точности: `q'`, `q''` — O(τ⁴), `q'''`, `q''''` — O(τ²).
+"""
+@inline function derivatives_5pt(qm2, qm1, q0, qp1, qp2, τ::T) where {T <: AbstractFloat}
 	invτ = one(T) / τ
 	invτ2 = invτ * invτ
 	q1 = (-qp2 + T(8) * qp1 - T(8) * qm1 + qm2) * (invτ / T(12))
@@ -149,41 +237,103 @@ function derivatives_5pt(qm2, qm1, q0, qp1, qp2, τ::T) where {T <: AbstractFloa
 	return q1, q2, q3, q4
 end
 
-function FNFT_Pade4_compute_derivative_storage(signal::AbstractVector{Complex{T}}, τ::T, κ::Int) where {T <: AbstractFloat}
-    N = length(signal)
-    q0 = Vector{Complex{T}}(undef, N)
-    q1 = similar(q0); q2 = similar(q0); q3 = similar(q0); q4 = similar(q0)
-    r0 = similar(q0); r1 = similar(q0); r2 = similar(q0); r3 = similar(q0); r4 = similar(q0)
-    
-    @inline r_pair(v) = κ == 1 ? -conj(v) : conj(v)
-    
-    # Padding значениями на границе (clamped extrapolation): для постоянных
-    # участков сигнала это даёт ровно нулевые производные (стенсил из {qc, …, qc} → 0),
-    # тогда как zero-padding дал бы нефизические большие q^(j) и портил точность
-    # на разрывных импульсах (прямоугольник). Для гладких сигналов (sech) на крае
-    # signal ≈ 0 и оба варианта дают близкий результат.
-    qp = Vector{Complex{T}}(undef, N + 4)
-    qp[3:end-2] .= signal
-    qp[1] = signal[1]; qp[2] = signal[1]
-    qp[end-1] = signal[end]; qp[end] = signal[end]
-    
-    for k in 1:N
-        idx = k + 2
-        qm2, qm1, qc, qp1, qp2 = qp[idx-2], qp[idx-1], qp[idx], qp[idx+1], qp[idx+2]
-        
-        rm2, rm1, rc, rp1, rp2 = r_pair(qm2), r_pair(qm1), r_pair(qc), r_pair(qp1), r_pair(qp2)
-        
-        qd1, qd2, qd3, qd4 = derivatives_5pt(qm2, qm1, qc, qp1, qp2, τ)
-        rd1, rd2, rd3, rd4 = derivatives_5pt(rm2, rm1, rc, rp1, rp2, τ)
-        
-        q0[k] = τ * qc
-        q1[k] = τ * qd1; q2[k] = τ * qd2; q3[k] = τ * qd3; q4[k] = τ * qd4
-        
-        r0[k] = τ * rc
-        r1[k] = τ * rd1; r2[k] = τ * rd2; r3[k] = τ * rd3; r4[k] = τ * rd4
-    end
-    
-    return DerivStorage(q0, q1, q2, q3, q4, r0, r1, r2, r3, r4)
+"""
+`_grid_derivatives_then_avg(signal, τ, κ)` — вычисление `q⁽ⁿ⁾, n=0..4` в **мидлотах
+интервалов** `t_{k+0.5}, k=1..N-1` через 5-точечный центральный стенсил
+**на узлах сетки** + усреднение `(value[k] + value[k+1])/2` для переноса в мидлот.
+Граничные узлы — clamped extension (повторение крайнего значения).
+
+* Точность производных на узле: `q', q''` — O(τ⁴), `q''', q''''` — O(τ²).
+* Точность переноса узел→мидлот через усреднение: O(τ²).
+
+Этот fallback **робастен к разрывам сигнала на границе** (Test 3 Ex2): локальный
+стенсил не «видит» дальний край интервала и не страдает от Гиббса периодического
+расширения, в отличие от `_midpoints_via_fft`.
+"""
+function _grid_derivatives_then_avg(signal::AbstractVector{Complex{T}}, τ::T, κ::Int) where {T <: AbstractFloat}
+	N = length(signal)
+	M = N - 1
+	@inline r_pair(v) = κ == 1 ? -conj(v) : conj(v)
+
+	# Clamped padding слева/справа (по 2 точки) для применения 5-pt stencil на границах.
+	qp = Vector{Complex{T}}(undef, N + 4)
+	qp[3:end-2] .= signal
+	qp[1] = signal[1]; qp[2] = signal[1]
+	qp[end-1] = signal[end]; qp[end] = signal[end]
+
+	# Сначала считаем `(τ·value, τ·deriv1..τ·deriv4)` на каждом узле сетки (длина N).
+	q0_n = Vector{Complex{T}}(undef, N); q1_n = similar(q0_n); q2_n = similar(q0_n); q3_n = similar(q0_n); q4_n = similar(q0_n)
+	r0_n = similar(q0_n); r1_n = similar(q0_n); r2_n = similar(q0_n); r3_n = similar(q0_n); r4_n = similar(q0_n)
+	for k in 1:N
+		idx = k + 2
+		qm2, qm1, qc, qp1v, qp2 = qp[idx-2], qp[idx-1], qp[idx], qp[idx+1], qp[idx+2]
+		rm2, rm1, rc, rp1, rp2 = r_pair(qm2), r_pair(qm1), r_pair(qc), r_pair(qp1v), r_pair(qp2)
+		qd1, qd2, qd3, qd4 = derivatives_5pt(qm2, qm1, qc, qp1v, qp2, τ)
+		rd1, rd2, rd3, rd4 = derivatives_5pt(rm2, rm1, rc, rp1, rp2, τ)
+		q0_n[k] = τ * qc; q1_n[k] = τ * qd1; q2_n[k] = τ * qd2; q3_n[k] = τ * qd3; q4_n[k] = τ * qd4
+		r0_n[k] = τ * rc; r1_n[k] = τ * rd1; r2_n[k] = τ * rd2; r3_n[k] = τ * rd3; r4_n[k] = τ * rd4
+	end
+	# Усреднение в мидлот: ds.q*[k] = (value_n[k] + value_n[k+1]) / 2.
+	q0 = Vector{Complex{T}}(undef, M); q1 = similar(q0); q2 = similar(q0); q3 = similar(q0); q4 = similar(q0)
+	r0 = similar(q0); r1 = similar(q0); r2 = similar(q0); r3 = similar(q0); r4 = similar(q0)
+	half = T(1) / T(2)
+	@inbounds for k in 1:M
+		q0[k] = (q0_n[k] + q0_n[k+1]) * half; q1[k] = (q1_n[k] + q1_n[k+1]) * half
+		q2[k] = (q2_n[k] + q2_n[k+1]) * half; q3[k] = (q3_n[k] + q3_n[k+1]) * half
+		q4[k] = (q4_n[k] + q4_n[k+1]) * half
+		r0[k] = (r0_n[k] + r0_n[k+1]) * half; r1[k] = (r1_n[k] + r1_n[k+1]) * half
+		r2[k] = (r2_n[k] + r2_n[k+1]) * half; r3[k] = (r3_n[k] + r3_n[k+1]) * half
+		r4[k] = (r4_n[k] + r4_n[k+1]) * half
+	end
+	return DerivStorage(q0, q1, q2, q3, q4, r0, r1, r2, r3, r4)
+end
+
+"""
+`FNFT_Pade4_compute_derivative_storage(signal, τ, κ; midpoint_method=:auto)` —
+вычисляет значения `q⁽ⁿ⁾, n=0..4` **в мидлотах интервалов** длины `N-1`.
+
+* `:fft` — спектральная интерполяция через FFT-свёртку (`_midpoints_via_fft`).
+  Super-algebraic для гладких сигналов с почти-периодическим расширением,
+  но генерирует Гиббс O(1) при `signal[N] ≠ signal[1]`.
+* `:grid_avg` — 5-pt стенсил на узлах + усреднение в мидлот (O(τ²) перенос).
+  Робастен к разрывам на границе.
+* `:auto` (default) — выбор по эвристике: `:fft`, если относительный скачок
+  на границе `|signal[N] − signal[1]| / max|signal|` мал (`< 1e-3`), иначе `:grid_avg`.
+"""
+function FNFT_Pade4_compute_derivative_storage(signal::AbstractVector{Complex{T}}, τ::T, κ::Int;
+		midpoint_method::Symbol = :auto) where {T <: AbstractFloat}
+	if midpoint_method == :auto
+		mx = maximum(abs, signal)
+		jump = abs(signal[end] - signal[1])
+		# Threshold 1e-3: при разрыве `jump/max > 1e-3` Гиббс FFT-интерполяции
+		# доминирует над per-interval точностью Pade-схемы; используем fallback
+		# на сеточный стенсил, который локален и не страдает от Гиббса.
+		midpoint_method = (mx > 0 && jump / mx < T(1e-3)) ? :fft : :grid_avg
+	end
+
+	if midpoint_method === :grid_avg
+		return _grid_derivatives_then_avg(signal, τ, κ)
+	end
+
+	# FFT-midpoint: спектральная интерполяция через FFT-свёртку (super-algebraic
+	# для гладких квази-периодических сигналов).
+	N = length(signal)
+	M = N - 1
+	@inline r_pair(v) = κ == 1 ? -conj(v) : conj(v)
+	r_signal = Complex{T}[r_pair(s) for s in signal]
+
+	qm, q1m, q2m, q3m, q4m = _midpoints_via_fft(signal, τ)
+	rm, r1m, r2m, r3m, r4m = _midpoints_via_fft(r_signal, τ)
+
+	q0 = similar(qm); q1 = similar(qm); q2 = similar(qm); q3 = similar(qm); q4 = similar(qm)
+	r0 = similar(qm); r1 = similar(qm); r2 = similar(qm); r3 = similar(qm); r4 = similar(qm)
+	@inbounds for k in 1:M
+		q0[k] = τ * qm[k]
+		q1[k] = τ * q1m[k]; q2[k] = τ * q2m[k]; q3[k] = τ * q3m[k]; q4[k] = τ * q4m[k]
+		r0[k] = τ * rm[k]
+		r1[k] = τ * r1m[k]; r2[k] = τ * r2m[k]; r3[k] = τ * r3m[k]; r4[k] = τ * r4m[k]
+	end
+	return DerivStorage(q0, q1, q2, q3, q4, r0, r1, r2, r3, r4)
 end
 
 function FNFT_Pade4_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
@@ -196,7 +346,7 @@ function FNFT_Pade4_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	push!(numbers_of_matrices_at_lvl, 1)
 	levels = length(numbers_of_matrices_at_lvl)
 	# algorithm const value
-	maxdeg = 54
+	maxdeg = 24
 	mat_buffer = Vector{Vector{S_matrix{T}}}(undef, levels)
 	for i in 1:levels
 		nlvl = numbers_of_matrices_at_lvl[i]
@@ -205,77 +355,6 @@ function FNFT_Pade4_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	tmp_cap = maxdeg * 2^(levels - 1)
 	tmp_mat = mat_empty(T, tmp_cap)
 	return mat_buffer, numbers_of_matrices_at_lvl, tmp_mat
-end
-
-function build_step_polynomials(ds::DerivStorage{T}, k::Int, h::T) where {T <: AbstractFloat}
-	q = ds.q0[k]; q1 = ds.q1[k]; q2 = ds.q2[k]; q3 = ds.q3[k]; q4 = ds.q4[k]
-	r = ds.r0[k]; r1 = ds.r1[k]; r2 = ds.r2[k]; r3 = ds.r3[k]; r4 = ds.r4[k]
-	A2 = (r * q1 - q * r1) / T(180)
-	B = one(Complex{T}) - (r * q2 + q * r2) / T(360) + (q1 * r1) / T(60)
-	C = ((T(15) - q * r) * (r * q1 - q * r1)) / T(180) + (r * q3 - q * r3 + q1 * r2 - r1 * q2) / T(480)
-	D3 = q1 / T(90)
-	D2 = q2 / T(180)
-	D1 = -(q1 / T(6) + q3 / T(240) - q * r * q1 / T(90))
-	D0 = q * ((r * q2 - q * r2) / T(360) + (q * r1 - r * q1) * q1 / T(120) + q2 / T(24) + q4 / T(1920))
-	E3 = -r1 / T(90)
-	E2 = r2 / T(180)
-	E1 = r1 / T(6) + r3 / T(240) - q * r * r1 / T(90)
-	E0 = r * ((q * r2 - r * q2) / T(360) + (r * q1 - q * r1) * r1 / T(120) + r2 / T(24) + r4 / T(1920))
-
-	hc = Complex{T}(h)
-	h2 = hc * hc
-	h3 = h2 * hc
-	onepw = Complex{T}[one(Complex{T}), one(Complex{T})]
-	onepw2 = poly_pow(onepw, 2)
-	onepw6 = poly_pow(onepw, 6)
-	onepw12 = poly_pow(onepw, 12)
-	onepw15 = poly_pow(onepw, 15)
-	onepw16 = poly_pow(onepw, 16)
-	onepw24 = poly_pow(onepw, 24)
-	onepw36 = poly_pow(onepw, 36)
-	onepw48 = poly_pow(onepw, 48)
-
-	N11 = poly_w2(C - hc * B - h2 * A2, 
-				  T(2) * (C + h2 * A2), 
-				  C + hc * B - h2 * A2)
-	N12 = poly_w3(-D3 * h3 + D2 * h2 - D1 * hc + D0, 
-				  T(3) * D3 * h3 - D2 * h2 - D1 * hc + T(3) * D0, 
-				  -T(3) * D3 * h3 - D2 * h2 + D1 * hc + T(3) * D0, 
-				  D3 * h3 + D2 * h2 + D1 * hc + D0)
-	N21 = poly_w3(-E3*h3 + E2*h2 - E1*hc + E0,
-            	  T(3)*E3*h3 - E2*h2 - E1*hc + T(3)*E0,
-              	  -T(3)*E3*h3 - E2*h2 + E1*hc + T(3)*E0,
-              	  E3*h3 + E2*h2 + E1*hc + E0)
-
-	Nλ = poly_add(poly_mul(onepw2, poly_mul(N11, N11)), poly_mul(N12, N21))
-	Nλ2 = poly_mul(Nλ, Nλ)
-	Nλ3 = poly_mul(Nλ2, Nλ)
-	Nλ4 = poly_mul(Nλ3, Nλ)
-	Nλ6 = poly_mul(Nλ4, Nλ2)
-	Nλ8 = poly_mul(Nλ4, Nλ4)
-
-	Pnum_c = poly_add(
-		poly_add(onepw48, poly_scale(poly_mul(Nλ2, onepw36), Complex{T}(T(13) / T(28)))),
-		poly_add(
-			poly_scale(poly_mul(Nλ4, onepw24), Complex{T}(T(289) / T(11760))),
-			poly_add(
-				poly_scale(poly_mul(Nλ6, onepw12), Complex{T}(T(19) / T(70560))),
-				poly_scale(Nλ8, Complex{T}(T(1) / T(2822400))),
-			),
-		),
-	)
-	Pnum_s = poly_add(
-		poly_add(onepw36, poly_scale(poly_mul(Nλ2, onepw24), Complex{T}(T(11) / T(84)))),
-		poly_add(
-			poly_scale(poly_mul(Nλ4, onepw12), Complex{T}(T(37) / T(11760))),
-			poly_scale(Nλ6, Complex{T}(T(1) / T(70560))),
-		),
-	)
-	P11 = poly_add(poly_mul(Pnum_c, Nλ), poly_mul(poly_mul(Pnum_s, N11), onepw16))
-	P12 = poly_mul(poly_mul(Pnum_s, N12), onepw15)
-	P21 = poly_mul(poly_mul(Pnum_s, N21), onepw15)
-	P22 = poly_sub(poly_mul(Pnum_c, Nλ), poly_mul(poly_mul(Pnum_s, N11), onepw16))
-	return P11, P12, P21, P22
 end
 
 """
@@ -294,40 +373,16 @@ end
 function FNFT_Pade4_initialize_S_matrices!(
 	ds::DerivStorage{T},
 	mat_buffer::Vector{Vector{S_matrix{T}}},
-	h::T;
-	d_polys::Union{Nothing, Vector{Vector{Complex{T}}}} = nothing,
+	h::T,
 ) where {T <: AbstractFloat}
-	# `ds.q*[k]` хранит значения и производные на узлах сетки (`length = N`).
-	# Интервалов в дереве `M = N − 1`.
-	#
-	# Стратегия: на каждом интервале `k` берём значения `q^(j), r^(j)` с **узла
-	# k** (а не среднее по соседним) — это локализует артефакты конечных разностей
-	# около границ сигнала ровно ≤2 интервалами от каждого края (а не размазывает
-	# их усреднением). Для постоянных сигналов `clamped extrapolation` в
-	# `derivatives_5pt` даёт нулевые производные внутри, и схема **точно**
-	# воспроизводит exp(τ·M).
-	#
-	# Если передан `d_polys`, дополнительно сохраняются полиномы общего
-	# знаменателя `d_k(w)` (после подстановки z→w с тем же D, что и для числителей).
+	# `ds.q*[k]` хранит значения и производные **в мидлоте** k-го интервала
+	# `t_{k+0.5}` (см. `FNFT_Pade4_compute_derivative_storage`). `length = N - 1`,
+	# что совпадает с числом листьев `M = N - 1`.
 	M = length(mat_buffer[1])
-	@assert M + 1 <= length(ds.q0) "mat_buffer[1] больше, чем число интервалов в сетке"
-	if d_polys !== nothing
-		resize!(d_polys, M)
-	end
+	@assert M <= length(ds.q0) "mat_buffer[1] больше, чем DerivStorage"
 	for k in 1:M
-		# Среднее по соседним узлам — приближение значений в центре интервала с
-		# точностью O(τ²). Для постоянных сигналов с clamped-padding производные
-		# внутри = 0 точно, а на границе среднее даёт корректный «полу-нуль».
-		q  = (ds.q0[k] + ds.q0[k + 1]) / 2
-		q1 = (ds.q1[k] + ds.q1[k + 1]) / 2
-		q2 = (ds.q2[k] + ds.q2[k + 1]) / 2
-		q3 = (ds.q3[k] + ds.q3[k + 1]) / 2
-		q4 = (ds.q4[k] + ds.q4[k + 1]) / 2
-		r  = (ds.r0[k] + ds.r0[k + 1]) / 2
-		r1 = (ds.r1[k] + ds.r1[k + 1]) / 2
-		r2 = (ds.r2[k] + ds.r2[k + 1]) / 2
-		r3 = (ds.r3[k] + ds.r3[k + 1]) / 2
-		r4 = (ds.r4[k] + ds.r4[k + 1]) / 2
+		q,  q1, q2, q3, q4 = ds.q0[k], ds.q1[k], ds.q2[k], ds.q3[k], ds.q4[k]
+		r,  r1, r2, r3, r4 = ds.r0[k], ds.r1[k], ds.r2[k], ds.r3[k], ds.r4[k]
 		# Полиномы Z, c, s, d от z по формулам Pade4 (65)–(67), (70).
 		sc = SchemesZ.Pade4(q, q1, q2, q3, q4, r, r1, r2, r3, r4)
 		# T̂(z) = c·σ₀ + s·Z — числители (общий знаменатель `d(z)` хранится отдельно).
@@ -347,10 +402,16 @@ function FNFT_Pade4_initialize_S_matrices!(
 		set_poly_from_vec!(mat_buffer[1][k].a12, N12)
 		set_poly_from_vec!(mat_buffer[1][k].a21, N21)
 		set_poly_from_vec!(mat_buffer[1][k].a22, N22)
-		if d_polys !== nothing
-			d_w, _ = SchemesZ.substitute_z_to_w(sc.d, h; D = D)
-			d_polys[k] = d_w
-		end
+	end
+	# **Per-leaf нормировка**: каждый лист делится на свой `max|c|`.
+	# При |q| ≪ 1 на границе сигнала (например, Ex3: |q|≈10⁻¹⁴) нерманализованные
+	# граничные листья имеют |коэф|≈10⁻¹⁴; при композиции дерева такие листья
+	# умножаются друг с другом, и накопленная кратность ≈ 10⁻¹⁴⁰⁺ убирает все
+	# значащие разряды результата (и ниже underflow в денормали → ρ ≡ 0). Per-leaf
+	# норма поднимает каждую матрицу к |max|=1, общий скаляр сокращается в `ρ = b/a`.
+	@inbounds for k in 1:M
+		mk = _max_abs_in_S_matrix(mat_buffer[1][k])
+		(mk > zero(T) && isfinite(mk)) && _scale_S_matrix!(mat_buffer[1][k], inv(mk))
 	end
 	return nothing
 end
@@ -382,100 +443,120 @@ function FNFT_Pade4_compute_S!(
 	return nothing
 end
 
-"""Горнер для полинома `c[1] + c[2]·w + ⋯ + c[d+1]·w^d` (восходящий порядок)."""
-@inline function _eval_horner_asc(coeffs::AbstractVector{Complex{T}}, deg::Int, w::Complex{T}) where {T <: AbstractFloat}
-	deg < 0 && return zero(Complex{T})
-	@inbounds s = coeffs[deg + 1]
-	@inbounds for i in deg:-1:1
-		s = muladd(w, s, coeffs[i])
-	end
-	return s
+"""
+`_eval_root_at_w_grid(coefs, ζ_vals, h; m=12)` — оценка полинома `P(w) = Σ aₖ wᵏ` на
+сетке `wₖ = exp(2i·atan(ζₖ/h))` через NFFT (Keiner-Kunis-Potts). Точечная сложность
+`O(D log D + N log(1/ε))`, общая `O(N log² N)`.
+
+Почему **не CZT (Bluestein)**. Bluestein-CZT использует chirp-таблицу `c^(n²/2)`,
+которая в Float64 хранится с погрешностью `|n²·θ_c|·ε`. При `n ~ deg/2 ~ 12000`,
+`θ_c ~ 10⁻³` это даёт фазовую ошибку `~3·10⁻¹¹`, ломающую все значащие разряды
+после oversample-FFT. NFFT работает через kernel-based interpolation на oversampled
+сетке (без `n²·θ`-усиления), и сохраняет точность `~ deg·log(N)·ε`, ограниченную
+самим qualification коэффициентов после FFT-композиции.
+"""
+function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector{<:Number}, h::T;
+                              m::Int = 12) where {T <: AbstractFloat}
+	xs = T[T(2) * atan(real(ζ) / h) / T(2π) for ζ in ζ_vals]
+	Lc = length(coefs)
+	halfL = Lc ÷ 2
+	plan = plan_nfft(-xs, (Lc,); m = m)
+	raw = plan * coefs
+	twoπ = T(2π)
+	return Complex{T}[exp(im * twoπ * xs[j] * halfL) * raw[j] for j in eachindex(xs)]
 end
 
 """
-`compute_FNFT_Pade4(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ; h=15)` — вычисление коэффициента
-отражения `ρ(ζ)` на сетке `ζ_k = ζ₁ + k·Δζ`, k=0..M−1.
+`compute_FNFT_Pade4(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ; h=15, nfft_m=12)` — fast `O(N log²N)`
+вычисление коэффициента отражения `ρ(ζ)` на сетке `ζ_k = ζ₁ + k·Δζ`, k=0..N−1.
 
-Используется выбранная схема Padé n=4 (формулы (65)–(70)). Каждый лист дерева
-матриц `mat_buffer[1][k]` хранит **четыре числителя** полиномной T-матрицы интервала
-`[t_k, t_{k+1}]` после подстановки `z = ih(1−w)/(1+w)` — см.
-`FNFT_Pade4_initialize_S_matrices!`. Общий знаменатель одинаков для всех элементов
-матрицы и сокращается в `ρ = b/a`, поэтому не нужен.
+Композиция матричного дерева Padé n=4 через FFT-свёртки полиномов от `w`
+(см. `FNFT_Pade4_compute_S!`) и одновременная оценка значений корня в `N` точках
+через NFFT (`Keiner-Kunis-Potts`).
 
-Композиция матриц выполняется *поточечно по ζ*: для каждой ζ-точки вычисляется
-`w_k = exp(2i·atan(ζ_k/h))`, затем по цепочке листьев `T_total(ζ_k) = T_M·…·T_1`,
-и `ρ = T_total[2,1] / T_total[1,1]`. Это даёт численно стабильный результат
-(в отличие от наивного fast-composition, где итоговый полином имеет степень
-`24·M` и теряет точность из-за катастрофической отмены при свёртке коэффициентов).
+Каждый лист хранит **четыре числителя** T-матрицы после подстановки `z = ih(1−w)/(1+w)`.
+Общий знаменатель `(1+w)^D · d_k(w)` одинаков для всех элементов матрицы и
+сокращается в `ρ = b/a`, поэтому не сохраняется.
 
-Сложность: `O(M²)` — M листьев × M точек ζ × константа на лист (Horner для
-полинома степени 24 + матричное умножение 2×2). Структура листьев (`S_k = T̂_k(w)`)
-повторно используется без изменений.
+**Параметр `h`.** Подбирается эмпирически. Для Padé n=4 авторы оригинальной статьи
+(Medvedev et al., 2020) рекомендуют `h ≈ 15` (критический максимум `h ≈ 15.57`,
+выше которого схема ломается).
+
+**Параметр `nfft_m`.** Kernel bandwidth для NFFT. По умолчанию `m=12` достаточно для
+почти-машинной точности оценки полинома; увеличение даёт незначительное улучшение,
+т.к. узкое место — не оценка, а точность самих коэффициентов корня после FFT-дерева.
+
+**Численное замечание.** Точность fast-варианта в double precision ограничена
+`~deg·log(N)·ε`-ошибкой коэффициентов корня. При умеренных `N \\lesssim 512` это
+даёт rel L2 `\\sim 10⁻²` (сравнимо с pointwise `O(N²)`); при больших `N` ошибка
+растёт линейно. Для машинной точности на больших `N` нужно поднять разрядность
+всего пайплайна (DoubleFloats / Float128) или перейти на схемы с `degree(T_k)=2`.
 """
 function compute_FNFT_Pade4(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T},
-						    ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer; h::T = T(15)) where {T <: AbstractFloat}
+								  ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
+								  h::T = T(15), nfft_m::Int = 12,
+								  midpoint_method::Symbol = :auto) where {T <: AbstractFloat}
 	M = length(signal)
 	M >= 2 || throw(ArgumentError("signal must have length ≥ 2"))
 	τ = (T₂ - T₁) / (M - 1)
 	steps = M - 1
 	κ_int = Int(κ)
-	ds = FNFT_Pade4_compute_derivative_storage(signal, τ, κ_int)
-	# Заполняем листья дерева (числители T̂_k(w)) и полиномы знаменателя d_k(w).
-	mat_buffer, _lvls, _tmp = FNFT_Pade4_preallocate_memory(steps, T)
-	d_polys = Vector{Vector{Complex{T}}}(undef, 0)
-	FNFT_Pade4_initialize_S_matrices!(ds, mat_buffer, h * τ; d_polys = d_polys)
-	leaves = mat_buffer[1]
+	ds = FNFT_Pade4_compute_derivative_storage(signal, τ, κ_int; midpoint_method = midpoint_method)
+	mat_buffer, lvls, tmp_mat = FNFT_Pade4_preallocate_memory(steps, T)
+	# Листья: числители T̂_k(w); общий знаменатель `(1+w)^D · d_k(w)` сокращается в ρ.
+	FNFT_Pade4_initialize_S_matrices!(ds, mat_buffer, h * τ)
+	# Глобальная нормировка лиственного уровня (одна константа на все 4 полинома всех листьев).
+	_normalize_level!(mat_buffer[1])
+	# Композиция дерева через FFT-свёртки (O(N log²N)) с нормировкой каждого уровня.
+	FNFT_Pade4_compute_S!(mat_buffer, lvls, tmp_mat)
+	S = mat_buffer[end][1]
 
-	ζ_vals = ζ₁ .+ (0:(M - 1)) .* Δζ
-	a_total = Vector{Complex{T}}(undef, M)
-	b_total = Vector{Complex{T}}(undef, M)
-	@inbounds for kζ in 1:M
-		w = exp(2 * im * atan(ζ_vals[kζ] / Complex{T}(h)))
-		# T_total = T_M · T_{M-1} · ⋯ · T_1, аккумулируем как 2×2 матрицу чисел.
-		a11_acc = one(Complex{T});  a12_acc = zero(Complex{T})
-		a21_acc = zero(Complex{T}); a22_acc = one(Complex{T})
-		for j in steps:-1:1
-			S = leaves[j]
-			# Числитель T̂_j(w) — 4 значения в точке `w` (Horner).
-			n11 = _eval_horner_asc(S.a11.coeffs, S.a11.deg, w)
-			n12 = _eval_horner_asc(S.a12.coeffs, S.a12.deg, w)
-			n21 = _eval_horner_asc(S.a21.coeffs, S.a21.deg, w)
-			n22 = _eval_horner_asc(S.a22.coeffs, S.a22.deg, w)
-			# Знаменатель d_j(w). Для T_j = T̂_j / d_j получим |det T_j| ≈ 1.
-			d_w = d_polys[j]
-			d_val = _eval_horner_asc(d_w, length(d_w) - 1, w)
-			inv_d = inv(d_val)
-			t11 = n11 * inv_d; t12 = n12 * inv_d
-			t21 = n21 * inv_d; t22 = n22 * inv_d
-			# (a_acc) ← (a_acc)·T_j
-			m11 = a11_acc * t11 + a12_acc * t21
-			m12 = a11_acc * t12 + a12_acc * t22
-			m21 = a21_acc * t11 + a22_acc * t21
-			m22 = a21_acc * t12 + a22_acc * t22
-			a11_acc = m11; a12_acc = m12
-			a21_acc = m21; a22_acc = m22
-		end
-		a_total[kζ] = a11_acc
-		b_total[kζ] = a21_acc
-	end
+	ζ_vals = real(ζ₁) .+ (0:(M - 1)) .* real(Δζ)
+	a_coefs = S.a11.coeffs[1:(S.a11.deg + 1)]
+	b_coefs = S.a21.coeffs[1:(S.a21.deg + 1)]
+	a = _eval_root_at_w_grid(a_coefs, ζ_vals, h; m = nfft_m)
+	b = _eval_root_at_w_grid(b_coefs, ζ_vals, h; m = nfft_m)
 
-	# Фазовый сдвиг (поправка на нецентрированный временной интервал [T₁, T₂]).
 	phase_a = exp(im * ζ₁ * (T₂ - T₁))
 	phase_b = exp(im * ζ₁ * (-T₂ - T₁))
 	phase_a_step = exp(im * Δζ * (T₂ - T₁))
 	phase_b_step = exp(im * Δζ * (-T₂ - T₁))
 	@inbounds for k in 1:M
-		a_total[k] *= phase_a
-		b_total[k] *= phase_b
+		a[k] *= phase_a
+		b[k] *= phase_b
 		phase_a *= phase_a_step
 		phase_b *= phase_b_step
 	end
 
-	ρ = similar(b_total)
+	ρ = similar(b)
 	τ2 = eps(T)
-	@inbounds for k in eachindex(a_total)
-		den = abs2(a_total[k]) + τ2
-		ρ[k] = b_total[k] * conj(a_total[k]) / den
+	@inbounds for k in eachindex(a)
+		den = abs2(a[k]) + τ2
+		ρ[k] = b[k] * conj(a[k]) / den
+	end
+
+	# κ=-1 convention transform (как в `FNFT_AL.compute_FNFT_AL`):
+	# `ρ[i] ← −conj(ρ[N−i+1])`. Это согласует определение `r = +conj(q)` (defocusing
+	# NLS) с противоположным знаком в формуле `ρ_an`. Без этой правки Pade-схема
+	# при `κ=-1` даёт `|ρ|≈1` саморasturated значения (см. диагностический тест Ex3).
+	if κ == -1
+		_apply_kappa_minus_one_convention!(ρ)
+	end
+	return ρ
+end
+
+@inline function _apply_kappa_minus_one_convention!(ρ::AbstractVector{Complex{T}}) where {T <: AbstractFloat}
+	N = length(ρ)
+	@inbounds for i in 1:(N ÷ 2)
+		j = N - i + 1
+		li = -conj(ρ[j])
+		rj = -conj(ρ[i])
+		ρ[i] = li
+		ρ[j] = rj
+	end
+	if isodd(N)
+		mid = (N + 1) ÷ 2
+		ρ[mid] = -conj(ρ[mid])
 	end
 	return ρ
 end
