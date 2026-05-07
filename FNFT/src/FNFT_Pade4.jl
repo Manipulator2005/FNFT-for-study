@@ -261,17 +261,18 @@ function _grid_derivatives_then_avg(signal::AbstractVector{Complex{T}}, τ::T, �
 	qp[1] = signal[1]; qp[2] = signal[1]
 	qp[end-1] = signal[end]; qp[end] = signal[end]
 
-	# Сначала считаем `(τ·value, τ·deriv1..τ·deriv4)` на каждом узле сетки (длина N).
 	q0_n = Vector{Complex{T}}(undef, N); q1_n = similar(q0_n); q2_n = similar(q0_n); q3_n = similar(q0_n); q4_n = similar(q0_n)
 	r0_n = similar(q0_n); r1_n = similar(q0_n); r2_n = similar(q0_n); r3_n = similar(q0_n); r4_n = similar(q0_n)
+	# Convention: q^(k) = τ^(k+1)·∂_t^k q (см. _midpoints_via_fft variant).
+	τ2 = τ * τ; τ3 = τ2 * τ; τ4 = τ3 * τ; τ5 = τ4 * τ
 	for k in 1:N
 		idx = k + 2
 		qm2, qm1, qc, qp1v, qp2 = qp[idx-2], qp[idx-1], qp[idx], qp[idx+1], qp[idx+2]
 		rm2, rm1, rc, rp1, rp2 = r_pair(qm2), r_pair(qm1), r_pair(qc), r_pair(qp1v), r_pair(qp2)
 		qd1, qd2, qd3, qd4 = derivatives_5pt(qm2, qm1, qc, qp1v, qp2, τ)
 		rd1, rd2, rd3, rd4 = derivatives_5pt(rm2, rm1, rc, rp1, rp2, τ)
-		q0_n[k] = τ * qc; q1_n[k] = τ * qd1; q2_n[k] = τ * qd2; q3_n[k] = τ * qd3; q4_n[k] = τ * qd4
-		r0_n[k] = τ * rc; r1_n[k] = τ * rd1; r2_n[k] = τ * rd2; r3_n[k] = τ * rd3; r4_n[k] = τ * rd4
+		q0_n[k] = τ * qc;  q1_n[k] = τ2 * qd1; q2_n[k] = τ3 * qd2; q3_n[k] = τ4 * qd3; q4_n[k] = τ5 * qd4
+		r0_n[k] = τ * rc;  r1_n[k] = τ2 * rd1; r2_n[k] = τ3 * rd2; r3_n[k] = τ4 * rd3; r4_n[k] = τ5 * rd4
 	end
 	# Усреднение в мидлот: ds.q*[k] = (value_n[k] + value_n[k+1]) / 2.
 	q0 = Vector{Complex{T}}(undef, M); q1 = similar(q0); q2 = similar(q0); q3 = similar(q0); q4 = similar(q0)
@@ -327,11 +328,15 @@ function FNFT_Pade4_compute_derivative_storage(signal::AbstractVector{Complex{T}
 
 	q0 = similar(qm); q1 = similar(qm); q2 = similar(qm); q3 = similar(qm); q4 = similar(qm)
 	r0 = similar(qm); r1 = similar(qm); r2 = similar(qm); r3 = similar(qm); r4 = similar(qm)
+	# Convention из статьи (Medvedev 2020): после подстановки s=(t-t_0)/τ величина
+	# `q̃(s) = τ·q(τs+t_0)` дифференцируется по s. Тогда `q̃^(k)(s) = τ^(k+1)·∂_t^k q`.
+	# Это и есть "q^(k)" в формулах (65)-(67) — все коэффициенты безразмерны.
+	τ2 = τ * τ; τ3 = τ2 * τ; τ4 = τ3 * τ; τ5 = τ4 * τ
 	@inbounds for k in 1:M
-		q0[k] = τ * qm[k]
-		q1[k] = τ * q1m[k]; q2[k] = τ * q2m[k]; q3[k] = τ * q3m[k]; q4[k] = τ * q4m[k]
-		r0[k] = τ * rm[k]
-		r1[k] = τ * r1m[k]; r2[k] = τ * r2m[k]; r3[k] = τ * r3m[k]; r4[k] = τ * r4m[k]
+		q0[k] = τ  * qm[k]
+		q1[k] = τ2 * q1m[k]; q2[k] = τ3 * q2m[k]; q3[k] = τ4 * q3m[k]; q4[k] = τ5 * q4m[k]
+		r0[k] = τ  * rm[k]
+		r1[k] = τ2 * r1m[k]; r2[k] = τ3 * r2m[k]; r3[k] = τ4 * r3m[k]; r4[k] = τ5 * r4m[k]
 	end
 	return DerivStorage(q0, q1, q2, q3, q4, r0, r1, r2, r3, r4)
 end
@@ -345,7 +350,11 @@ function FNFT_Pade4_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	end
 	push!(numbers_of_matrices_at_lvl, 1)
 	levels = length(numbers_of_matrices_at_lvl)
-	# algorithm const value
+	# Pade4 leaf maxdeg = 24. Складывается так: `s_nums = [1, 11/84, 37/11760, 1/70560, 0]`
+	# в `_cs_pade4` имеет последний нулевой коэффициент (скипается в `_build_poly`),
+	# поэтому `deg(s) = 3·6 = 18` (не 4·6=24, как было бы при ненулевом старшем коэф.).
+	# Тогда `s·Z₁₂` имеет `deg = 18+3 = 21`, `c + s·Z₁₁` имеет `max(24, 18+2) = 24`,
+	# `sc.d` степени 24. Итог: `D = max(25, 22, 22, 25, 25) - 1 = 24`.
 	maxdeg = 24
 	mat_buffer = Vector{Vector{S_matrix{T}}}(undef, levels)
 	for i in 1:levels
@@ -444,9 +453,12 @@ function FNFT_Pade4_compute_S!(
 end
 
 """
-`_eval_root_at_w_grid(coefs, ζ_vals, h; m=12)` — оценка полинома `P(w) = Σ aₖ wᵏ` на
-сетке `wₖ = exp(2i·atan(ζₖ/h))` через NFFT (Keiner-Kunis-Potts). Точечная сложность
+`_eval_root_at_w_grid(coefs, ζ_vals, h, τ; m=12)` — оценка полинома `P(w) = Σ aₖ wᵏ`
+на сетке `wₖ = exp(2i·atan(τ·ζₖ/h))` через NFFT (Keiner-Kunis-Potts). Точечная сложность
 `O(D log D + N log(1/ε))`, общая `O(N log² N)`.
+
+Конформное отображение `z(w) = ih(1−w)/(1+w)` с `z = τζ` (статья Medvedev 2020,
+eq. (60)) даёт `w = exp(2i·atan(τ·ζ/h))` на единичной окружности.
 
 Почему **не CZT (Bluestein)**. Bluestein-CZT использует chirp-таблицу `c^(n²/2)`,
 которая в Float64 хранится с погрешностью `|n²·θ_c|·ε`. При `n ~ deg/2 ~ 12000`,
@@ -455,9 +467,9 @@ end
 сетке (без `n²·θ`-усиления), и сохраняет точность `~ deg·log(N)·ε`, ограниченную
 самим qualification коэффициентов после FFT-композиции.
 """
-function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector{<:Number}, h::T;
+function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector{<:Number}, h::T, τ::T;
                               m::Int = 12) where {T <: AbstractFloat}
-	xs = T[T(2) * atan(real(ζ) / h) / T(2π) for ζ in ζ_vals]
+	xs = T[T(2) * atan(τ * real(ζ) / h) / T(2π) for ζ in ζ_vals]
 	Lc = length(coefs)
 	halfL = Lc ÷ 2
 	plan = plan_nfft(-xs, (Lc,); m = m)
@@ -478,9 +490,10 @@ end
 Общий знаменатель `(1+w)^D · d_k(w)` одинаков для всех элементов матрицы и
 сокращается в `ρ = b/a`, поэтому не сохраняется.
 
-**Параметр `h`.** Подбирается эмпирически. Для Padé n=4 авторы оригинальной статьи
-(Medvedev et al., 2020) рекомендуют `h ≈ 15` (критический максимум `h ≈ 15.57`,
-выше которого схема ломается).
+**Параметр `h`.** Параметр конформного отображения `z(w) = ih(1−w)/(1+w)` (eq. 60),
+где `z = τζ` — безразмерная спектральная переменная. Статья (Medvedev et al., 2020)
+рекомендует `h ≈ 15` для Padé n=4 (критический максимум `h ≈ 15.57`).
+Больший `h` даёт меньший |z| но более узкую дугу w-окружности при оценке.
 
 **Параметр `nfft_m`.** Kernel bandwidth для NFFT. По умолчанию `m=12` достаточно для
 почти-машинной точности оценки полинома; увеличение даёт незначительное улучшение,
@@ -504,7 +517,9 @@ function compute_FNFT_Pade4(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T
 	ds = FNFT_Pade4_compute_derivative_storage(signal, τ, κ_int; midpoint_method = midpoint_method)
 	mat_buffer, lvls, tmp_mat = FNFT_Pade4_preallocate_memory(steps, T)
 	# Листья: числители T̂_k(w); общий знаменатель `(1+w)^D · d_k(w)` сокращается в ρ.
-	FNFT_Pade4_initialize_S_matrices!(ds, mat_buffer, h * τ)
+	# `h` передаётся как есть (безразмерный параметр substitution `z(w) = ih(1−w)/(1+w)`,
+	# где `z = τζ`). Это согласуется с статьёй (Medvedev 2020), eq. (60).
+	FNFT_Pade4_initialize_S_matrices!(ds, mat_buffer, h)
 	# Глобальная нормировка лиственного уровня (одна константа на все 4 полинома всех листьев).
 	_normalize_level!(mat_buffer[1])
 	# Композиция дерева через FFT-свёртки (O(N log²N)) с нормировкой каждого уровня.
@@ -514,8 +529,8 @@ function compute_FNFT_Pade4(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T
 	ζ_vals = real(ζ₁) .+ (0:(M - 1)) .* real(Δζ)
 	a_coefs = S.a11.coeffs[1:(S.a11.deg + 1)]
 	b_coefs = S.a21.coeffs[1:(S.a21.deg + 1)]
-	a = _eval_root_at_w_grid(a_coefs, ζ_vals, h; m = nfft_m)
-	b = _eval_root_at_w_grid(b_coefs, ζ_vals, h; m = nfft_m)
+	a = _eval_root_at_w_grid(a_coefs, ζ_vals, h, τ; m = nfft_m)
+	b = _eval_root_at_w_grid(b_coefs, ζ_vals, h, τ; m = nfft_m)
 
 	phase_a = exp(im * ζ₁ * (T₂ - T₁))
 	phase_b = exp(im * ζ₁ * (-T₂ - T₁))
