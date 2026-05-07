@@ -1,4 +1,4 @@
-module FNFT
+module FNFT_AL
 using FFTW
 using LinearAlgebra
 
@@ -189,4 +189,4 @@ function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, �
 	return ρ, ζ_vals
 end
 
-end # module FNFT
+end # module FNFT_AL

@@ -9,7 +9,7 @@ using .Polynomials: Polynomial, Polynomial_empty_with_degree
 include(joinpath(@__DIR__, "..", "include", "S_matrix.jl"))
 using .SMatrix: S_matrix, copy_s_matrix!, matmul!
 
-include(joinpath(@__DIR__, "Schemes_Z.jl"))
+include(joinpath(@__DIR__, "..", "include", "Schemes_Z.jl"))
 import .SchemesZ
 
 using NFFT: plan_nfft

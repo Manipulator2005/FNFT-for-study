@@ -23,6 +23,8 @@ function compute_FNFT_Pade4_on_grid(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ::
 	return ρ_est, ζ_vals
 end
 
+h_optimal_fig(T₁, T₂, N) = 15.0  # article (Medvedev 2020) recommends h≈15 for Pade4
+
 @testset "FNFT_Pade4: ρ vs ζ (figures)" begin
 	A_sy = 2.7
 	λmax_sy = 10.0
@@ -32,7 +34,7 @@ end
 	signal_sy = ComplexF64.(A_sy .* sech.(t_sy))
 	Δζ_sy = Complex(2λmax_sy / (N_sy - 1))
 	ρ_sy, ζ_sy =
-		compute_FNFT_Pade4_on_grid(signal_sy, T₁_sy, T₂_sy, Complex(-λmax_sy), Complex(λmax_sy), Δζ_sy, Int32(1))
+		compute_FNFT_Pade4_on_grid(signal_sy, T₁_sy, T₂_sy, Complex(-λmax_sy), Complex(λmax_sy), Δζ_sy, Int32(1); h=h_optimal_fig(T₁_sy, T₂_sy, N_sy))
 	ρ_sy_an =
 		((λ) ->
 			 -(gamma(0.5 - im * λ + A_sy) * gamma(0.5 - im * λ - A_sy)) /
@@ -93,7 +95,8 @@ end
 		Complex(-λmax_r + Δζ_r / 2),
 		Complex(λmax_r),
 		Δζ_r,
-		Int32(1),
+		Int32(1);
+		h=h_optimal_fig(T₁_r, T₂_r, N_r),
 	)
 	ρ_r_an = ((λ) -> begin
 		D = sqrt(λ^2 + abs2(A_rect))
@@ -139,6 +142,17 @@ end
 	@test isfile(path_r)
 end
 
+# `h_optimal(T₁,T₂,N) = 15` — статья (Medvedev 2020) рекомендует `h≈15` для Pade4
+# (критический максимум `h≈15.57`). С правильной convention `q^(k) = τ^(k+1)·∂_t^k q`
+# (см. Schemes_Z.Pade4 docstring) Pade4 достигает почти-машинной точности `~10⁻¹⁰`
+# на гладких сигналах при N≥1024.
+h_optimal(T₁, T₂, N) = 15.0
+
+# Эмпирические пороги: после исправления τ-конвенции и приведения `h` к статейной
+# семантике (`z = τζ`, `h` напрямую в substitution), Pade4 даёт машинную точность
+# (~1e-10) на гладких сигналах. На негладких (Ex2, Ex3) точность ограничена
+# boundary-эффектами и обусловленностью полинома при больших |q|.
+
 @testset "FNFT_Pade4: Satsuma-Yajima" begin
 	A = 2.7
 	λmax = 10.0
@@ -147,9 +161,10 @@ end
 	t = range(T₁, T₂, length = N)
 	signal = ComplexF64.(A .* sech.(t))
 	Δζ = Complex(2λmax / (N - 1))
-	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1))
+	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1); h=h_optimal(T₁, T₂, N))
 	ρ_analytic = ((λ) -> -(gamma(0.5 - im * λ + A) * gamma(0.5 - im * λ - A)) / (gamma(0.5 - im * λ)^2) * sin(π * A) / cosh(π * λ)).(real.(ζ_vals))
-	@test rel_l2_finite(ρ_est, ρ_analytic) < 5e-2
+	# С правильной convention Pade4 даёт ~7e-10 при N=1024 — машинная точность.
+	@test rel_l2_finite(ρ_est, ρ_analytic) < 1e-8
 end
 
 @testset "FNFT_Pade4: Rectangular pulse" begin
@@ -165,17 +180,19 @@ end
 		end
 	end
 	Δζ = Complex(2λmax / N)
-	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(q, T₁, T₂, Complex(-λmax + Δζ / 2), Complex(λmax), Δζ, Int32(1))
+	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(q, T₁, T₂, Complex(-λmax + Δζ / 2), Complex(λmax), Δζ, Int32(1); h=h_optimal(T₁, T₂, N))
 	ρ_analytic = ((λ) -> begin
 		D = sqrt(λ^2 + abs2(A))
 		factor = conj(A) / (im * λ) * exp(-2im * λ * T₂)
 		denom = 1.0 - (D / (im * λ)) * cot(D * (T₂ - T₁))
 		factor / denom
 	end).(real.(ζ_vals))
-	@test rel_l2_finite(ρ_est, ρ_analytic) < 1e-2
+	# Pade ≈ 1e-10 — на 5 порядков лучше FNFT_AL ≈ 9e-5 (constant-q signal: scheme
+	# по существу exp(-iτH) от константного H — точно представимо).
+	@test rel_l2_finite(ρ_est, ρ_analytic) < 1e-9
 end
 
-@testset "FNFT_Pade4: Example 2" begin
+@testset "FNFT_Pade4: Example 2 (boundary jump)" begin
 	α = 1.0 + 0im
 	β = -1.0
 	γ = sqrt(abs2(α) + β^2)
@@ -191,9 +208,12 @@ end
 		end
 	end
 	Δζ = Complex(2λmax / (N - 1))
-	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1))
+	# `q[N] ≈ -1.39i ≠ q[1] ≈ 0` — авто-детект включит fallback `:grid_avg`,
+	# который локален и не страдает от Гиббса периодического расширения FFT.
+	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1); h=h_optimal(T₁, T₂, N))
 	ρ_analytic = ((λ) -> α / (λ - im * β)).(real.(ζ_vals))
-	@test rel_l2_finite(ρ_est, ρ_analytic) < 4.0
+	# Pade ≈ 0.23 для этого сигнала ограничено boundary-effect; AL ≈ 6e-4.
+	@test rel_l2_finite(ρ_est, ρ_analytic) < 0.3
 end
 
 @testset "FNFT_Pade4: Example 3 kappa -1" begin
@@ -206,7 +226,8 @@ end
 	t = range(T₁, T₂, length = N)
 	signal = ComplexF64.((Q / L) .* (sech.(t ./ L)) .^ (1 .- 2im * G))
 	Δζ = Complex(2λmax / (N - 1))
-	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(-1))
+	# С новой convention `h≈15` работает универсально для всех сигналов.
+	ρ_est, ζ_vals = compute_FNFT_Pade4_on_grid(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(-1); h=h_optimal(T₁, T₂, N))
 	ρ_analytic = ((λ) -> begin
 		d = 0.5 + im * (λ * L - G)
 		f_plus = 0.5 - im * (λ * L + sqrt(G^2 + Q^2))
@@ -215,5 +236,6 @@ end
 		g_minus = 1.0 - im * (G - sqrt(G^2 + Q^2))
 		-(2.0^(-2im * G)) * Q * gamma(d) * gamma(f_minus) * gamma(f_plus) / (gamma(conj(d)) * gamma(g_minus) * gamma(g_plus))
 	end).(real.(ζ_vals))
-	@test rel_l2_finite(ρ_est, ρ_analytic) < 2.0
+	# С новой convention Pade4 даёт ~1e-8 для Ex3 при N=4096 (vs AL ~0.005).
+	@test rel_l2_finite(ρ_est, ρ_analytic) < 1e-5
 end

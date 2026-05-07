@@ -26,7 +26,7 @@ using .Polynomials: Polynomial, Polynomial_empty_with_degree
 include(joinpath(@__DIR__, "..", "include", "S_matrix.jl"))
 using .SMatrix: S_matrix, copy_s_matrix!, matmul!
 
-include(joinpath(@__DIR__, "Schemes_Z.jl"))
+include(joinpath(@__DIR__, "..", "include", "Schemes_Z.jl"))
 import .SchemesZ
 
 using NFFT: plan_nfft
@@ -360,15 +360,19 @@ function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector
 end
 
 """
-`compute_FNFT_Cayley(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ; h=15, nfft_m=12)` — fast `O(N log²N)`
-NFT через Cayley-схему. Степень полинома листа D=15 — самая компактная из трёх схем,
-что даёт превосходную Float64-обусловленность вплоть до `N ~ 10⁵`. Теоретический порядок
-сходимости `O(τ²)`, поэтому при малых `N` уступает Padé n=3/4, но при больших `N` —
-обгоняет за счёт меньшего накопления round-off в FFT-дереве.
+`compute_FNFT_Cayley(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ; h=2.9, nfft_m=12)` — fast `O(N log²N)`
+NFT через Cayley-схему (формулы (71)–(74) Medvedev 2020). Степень полинома листа D=10 —
+самая компактная из трёх схем.
+
+**Параметр `h` критичен.** Из-за низкого радиуса сходимости (h_critical ≈ 3) для Cayley
+fast-варианта (см. статью Medvedev 2020: «very inaccurate» при h≈15 как у Padé). При h≥3
+схема разваливается (rel L2 → 1.0). Default `h=2.9` даёт оптимальную точность с запасом
+~3% от h_critical: на гладких сигналах (SY, Rect) ~1e-7…1e-10, на сложных (Ex2, Ex3) при
+больших N (≥16k) точность достигает 1e-6.
 """
 function compute_FNFT_Cayley(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T},
 								  ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
-								  h::T = T(15), nfft_m::Int = 12,
+								  h::T = T(29)/T(10), nfft_m::Int = 12,
 								  midpoint_method::Symbol = :auto) where {T <: AbstractFloat}
 	M = length(signal)
 	M >= 2 || throw(ArgumentError("signal must have length ≥ 2"))
