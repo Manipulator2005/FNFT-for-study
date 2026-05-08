@@ -24,7 +24,7 @@ include(joinpath(@__DIR__, "..", "include", "Polynomials.jl"))
 using .Polynomials: Polynomial, Polynomial_empty_with_degree
 
 include(joinpath(@__DIR__, "..", "include", "S_matrix.jl"))
-using .SMatrix: S_matrix, copy_s_matrix!, matmul!
+using .SMatrix: S_matrix, copy_s_matrix!, matmul!, SMatrixFFTWorkspace, matmul_smart!
 
 include(joinpath(@__DIR__, "..", "include", "Schemes_Z.jl"))
 import .SchemesZ
@@ -185,13 +185,15 @@ function _midpoints_via_fft(signal::AbstractVector{Complex{T}}, τ::T) where {T 
 	return qm, q1m, q2m, q3m, q4m
 end
 
-@inline function derivatives_5pt(qm2, qm1, q0, qp1, qp2, τ::T) where {T <: AbstractFloat}
-	invτ = one(T) / τ
+@inline function derivatives_7pt(qm3, qm2, qm1, q0, qp1, qp2, qp3, τ::T) where {T <: AbstractFloat}
+	invτ  = one(T) / τ
 	invτ2 = invτ * invτ
-	q1 = (-qp2 + T(8) * qp1 - T(8) * qm1 + qm2) * (invτ / T(12))
-	q2 = (-qp2 + T(16) * qp1 - T(30) * q0 + T(16) * qm1 - qm2) * (invτ2 / T(12))
-	q3 = (qp2 - T(2) * qp1 + T(2) * qm1 - qm2) * (invτ2 * invτ / T(2))
-	q4 = (qp2 - T(4) * qp1 + T(6) * q0 - T(4) * qm1 + qm2) * (invτ2 * invτ2)
+	invτ3 = invτ2 * invτ
+	invτ4 = invτ2 * invτ2
+	q1 = (-qm3 + T(9)*qm2 - T(45)*qm1 + T(45)*qp1 - T(9)*qp2 + qp3) * (invτ / T(60))
+	q2 = (T(2)*qm3 - T(27)*qm2 + T(270)*qm1 - T(490)*q0 + T(270)*qp1 - T(27)*qp2 + T(2)*qp3) * (invτ2 / T(180))
+	q3 = (qm3 - T(8)*qm2 + T(13)*qm1 - T(13)*qp1 + T(8)*qp2 - qp3) * (invτ3 / T(8))
+	q4 = (-qm3 + T(12)*qm2 - T(39)*qm1 + T(56)*q0 - T(39)*qp1 + T(12)*qp2 - qp3) * (invτ4 / T(6))
 	return q1, q2, q3, q4
 end
 
@@ -200,24 +202,30 @@ function _grid_derivatives_then_avg(signal::AbstractVector{Complex{T}}, τ::T, �
 	M = N - 1
 	@inline r_pair(v) = κ == 1 ? -conj(v) : conj(v)
 
-	qp = Vector{Complex{T}}(undef, N + 4)
-	qp[3:end-2] .= signal
-	qp[1] = signal[1]; qp[2] = signal[1]
-	qp[end-1] = signal[end]; qp[end] = signal[end]
+	# Clamped padding слева/справа (по 3 точки) для применения 7-pt stencil.
+	qp = Vector{Complex{T}}(undef, N + 6)
+	qp[4:end-3] .= signal
+	qp[1] = signal[1]; qp[2] = signal[1]; qp[3] = signal[1]
+	qp[end-2] = signal[end]; qp[end-1] = signal[end]; qp[end] = signal[end]
 
 	q0_n = Vector{Complex{T}}(undef, N); q1_n = similar(q0_n); q2_n = similar(q0_n); q3_n = similar(q0_n); q4_n = similar(q0_n)
 	r0_n = similar(q0_n); r1_n = similar(q0_n); r2_n = similar(q0_n); r3_n = similar(q0_n); r4_n = similar(q0_n)
 	# Convention из статьи (Medvedev 2020): q^(k) = τ^(k+1)·∂_t^k q.
 	τ2 = τ * τ; τ3 = τ2 * τ; τ4 = τ3 * τ; τ5 = τ4 * τ
 	for k in 1:N
-		idx = k + 2
-		qm2, qm1, qc, qp1v, qp2 = qp[idx-2], qp[idx-1], qp[idx], qp[idx+1], qp[idx+2]
-		rm2, rm1, rc, rp1, rp2 = r_pair(qm2), r_pair(qm1), r_pair(qc), r_pair(qp1v), r_pair(qp2)
-		qd1, qd2, qd3, qd4 = derivatives_5pt(qm2, qm1, qc, qp1v, qp2, τ)
-		rd1, rd2, rd3, rd4 = derivatives_5pt(rm2, rm1, rc, rp1, rp2, τ)
+		idx = k + 3
+		qm3, qm2, qm1 = qp[idx-3], qp[idx-2], qp[idx-1]
+		qc            = qp[idx]
+		qp1v, qp2, qp3 = qp[idx+1], qp[idx+2], qp[idx+3]
+		rm3, rm2, rm1 = r_pair(qm3), r_pair(qm2), r_pair(qm1)
+		rc            = r_pair(qc)
+		rp1, rp2, rp3 = r_pair(qp1v), r_pair(qp2), r_pair(qp3)
+		qd1, qd2, qd3, qd4 = derivatives_7pt(qm3, qm2, qm1, qc, qp1v, qp2, qp3, τ)
+		rd1, rd2, rd3, rd4 = derivatives_7pt(rm3, rm2, rm1, rc, rp1, rp2, rp3, τ)
 		q0_n[k] = τ * qc;  q1_n[k] = τ2 * qd1; q2_n[k] = τ3 * qd2; q3_n[k] = τ4 * qd3; q4_n[k] = τ5 * qd4
 		r0_n[k] = τ * rc;  r1_n[k] = τ2 * rd1; r2_n[k] = τ3 * rd2; r3_n[k] = τ4 * rd3; r4_n[k] = τ5 * rd4
 	end
+	# Линейное усреднение узел→мидлот (O(τ²)): робастно к boundary-jump.
 	q0 = Vector{Complex{T}}(undef, M); q1 = similar(q0); q2 = similar(q0); q3 = similar(q0); q4 = similar(q0)
 	r0 = similar(q0); r1 = similar(q0); r2 = similar(q0); r3 = similar(q0); r4 = similar(q0)
 	half = T(1) / T(2)
@@ -325,7 +333,8 @@ function FNFT_Cayley_compute_S!(
 	numbers_of_matrices_at_lvl::Vector{Int},
 	tmp_mat::S_matrix{T},
 ) where {T <: AbstractFloat}
-	ws = FFTWorkspace(T, 1)
+	ws  = FFTWorkspace(T, 1)
+	sws = SMatrixFFTWorkspace(T, 1)
 	for lvl in 2:length(numbers_of_matrices_at_lvl)
 		curr_n = numbers_of_matrices_at_lvl[lvl]
 		prev_n = numbers_of_matrices_at_lvl[lvl - 1]
@@ -336,7 +345,7 @@ function FNFT_Cayley_compute_S!(
 				A = mat_buffer[lvl - 1][right]
 				B = mat_buffer[lvl - 1][left]
 				C = mat_buffer[lvl][k]
-				matmul!(C, A, B, tmp_mat, ws)
+				matmul_smart!(C, A, B, tmp_mat, ws, sws)
 			else
 				copy_s_matrix!(mat_buffer[lvl][k], mat_buffer[lvl - 1][left])
 			end

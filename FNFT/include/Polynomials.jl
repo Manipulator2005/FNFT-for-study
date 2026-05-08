@@ -83,14 +83,14 @@ function mul!(C::Polynomial{T}, A::Polynomial{T}, B::Polynomial{T}, ws::FFTWorks
 	copyto!(ws.bufA, 1, A.coeffs, 1, lenA)
 	copyto!(ws.bufB, 1, B.coeffs, 1, lenB)
 
-	fft!(ws.bufA)
-	fft!(ws.bufB)
+	ws.planA * ws.bufA
+	ws.planB * ws.bufB
 
 	@inbounds for i in 1:L
 		ws.bufC[i] = ws.bufA[i] * ws.bufB[i]
 	end
 
-	ifft!(ws.bufC)
+	ws.planC_inv * ws.bufC
 
 	@inbounds for i in 1:res_len
 		C.coeffs[i] = ws.bufC[i]

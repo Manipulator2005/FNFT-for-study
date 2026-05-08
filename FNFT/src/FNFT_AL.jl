@@ -10,6 +10,7 @@ using .Polynomials
 
 include("../include/S_matrix.jl")
 using .SMatrix
+using .SMatrix: SMatrixFFTWorkspace, matmul_smart!
 
 export compute_FNFT_AL
 
@@ -58,10 +59,10 @@ end
 function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_matrix{T}}},
 			        numbers_of_matrices_at_lvl::Vector{Int}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
 	M = length(signal)
-	# preallocate memory for fft, we use 1 here and it will increased
-	# see function ensure_workspace_length! in module FFT_setup
+	# Workspace для small-matmul (direct convolution) и для batched-FFT-matmul.
+	# Размеры буферов растут лениво: `ensure_*` используют семантику «only grow».
 	ws = FFTWorkspace(T, 1)
-	# multiplication
+	sws = SMatrixFFTWorkspace(T, 1)
 	for i in 2:length(numbers_of_matrices_at_lvl)
 		curr_n = numbers_of_matrices_at_lvl[i]
 		prev_n = numbers_of_matrices_at_lvl[i - 1]
@@ -69,7 +70,7 @@ function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_
 			left = 2 * k - 1
 			right = left + 1
 			if right <= prev_n
-				SMatrix.matmul!(buffer[i][k], buffer[i-1][right], buffer[i-1][left], tmp_mat, ws)
+				matmul_smart!(buffer[i][k], buffer[i-1][right], buffer[i-1][left], tmp_mat, ws, sws)
 			else
 				SMatrix.copy_s_matrix!(buffer[i][k], buffer[i-1][left])
 			end
