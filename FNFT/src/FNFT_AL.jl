@@ -164,11 +164,26 @@ function convention_transform_kappa_minus_one!(ρ::AbstractVector{Complex{T}}) w
 	return ρ
 end
 
-"""Discrete AL forward NFT. Use `richardson=true` for Richardson extrapolation `ρ ← 2ρ_{ε/2} − ρ_ε` on the same ζ-grid (`hp = length(signal)`), with a refined uniform linear upsampling to length `2N−1`."""
+"""
+Discrete AL forward NFT.
+
+Если `halved_timestep_extrapolation=true` (по умолчанию), выполняется
+двухсеточная комбинация по шагу по времени на той же спектральной сетке
+(`hp = length(signal)`): строится ``ρ`` на исходном сигнале и на сигнале
+длины `2N−1`, полученном кусочно-линейной интерполяцией на более мелкую
+равномерную сетку по `[T₁,T₂]`, затем
+``ρ[k] = 2·ρ_fine[k] − ρ_coarse[k]``.
+Это не то же самое, что Romberg / внешняя экстраполяция Ричардсона
+с фиксированным порядком `p = 2` в `richardson_study.jl` (там другая формула
+и другие сетки по `N`).
+
+При `halved_timestep_extrapolation=false` считается один проход AL
+без второй сетки и без комбинации.
+"""
 function compute_FNFT_AL(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T}, ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
-						 richardson::Bool = true) where {T <: AbstractFloat}
+						 halved_timestep_extrapolation::Bool = true) where {T <: AbstractFloat}
 	M₀::Int = length(signal)
-	if !richardson
+	if !halved_timestep_extrapolation
 		buffer, numbers_of_matrices_at_lvl, tmp_mat = preallocate_memory(M₀, T)
 		ρ = FNFT_AL_cont(signal, T₁, T₂, ζ₁, ζ₂, Δζ, buffer, numbers_of_matrices_at_lvl, tmp_mat, κ, M₀)
 	else

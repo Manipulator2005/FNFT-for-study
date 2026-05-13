@@ -61,7 +61,8 @@ function test_sy(; N::Int)
 	ρ4 = compute_FNFT_Pade4(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_pade4(T₁,T₂,N))
 	ρ3 = compute_FNFT_Pade3(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_pade3(T₁,T₂,N))
 	ρc = compute_FNFT_Cayley(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_cayley(T₁,T₂,N))
-	ρ_AL, _ = compute_FNFT_AL(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1))
+	ρ_AL, _ = compute_FNFT_AL(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1);
+		halved_timestep_extrapolation = false)
 	return rel_l2_finite(ρ4, ρ_an), rel_l2_finite(ρ3, ρ_an),
 	       rel_l2_finite(ρc, ρ_an), rel_l2_finite(ρ_AL, ρ_an)
 end
@@ -84,7 +85,8 @@ function test_rect(; N::Int)
 	ρ4 = compute_FNFT_Pade4(q, T₁, T₂, ζ₁c, Complex(λmax), Δζ, Int(1); h = h_pade4(T₁,T₂,N))
 	ρ3 = compute_FNFT_Pade3(q, T₁, T₂, ζ₁c, Complex(λmax), Δζ, Int(1); h = h_pade3(T₁,T₂,N))
 	ρc = compute_FNFT_Cayley(q, T₁, T₂, ζ₁c, Complex(λmax), Δζ, Int(1); h = h_cayley(T₁,T₂,N))
-	ρ_AL, _ = compute_FNFT_AL(q, T₁, T₂, ζ₁c, Complex(λmax), Δζ, Int32(1))
+	ρ_AL, _ = compute_FNFT_AL(q, T₁, T₂, ζ₁c, Complex(λmax), Δζ, Int32(1);
+		halved_timestep_extrapolation = false)
 	return rel_l2_finite(ρ4, ρ_an), rel_l2_finite(ρ3, ρ_an),
 	       rel_l2_finite(ρc, ρ_an), rel_l2_finite(ρ_AL, ρ_an)
 end
@@ -106,7 +108,8 @@ function test_ex2(; N::Int)
 	ρ4 = compute_FNFT_Pade4(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_pade4(T₁,T₂,N))
 	ρ3 = compute_FNFT_Pade3(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_pade3(T₁,T₂,N))
 	ρc = compute_FNFT_Cayley(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(1); h = h_cayley(T₁,T₂,N))
-	ρ_AL, _ = compute_FNFT_AL(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1))
+	ρ_AL, _ = compute_FNFT_AL(q, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(1);
+		halved_timestep_extrapolation = false)
 	return rel_l2_finite(ρ4, ρ_an), rel_l2_finite(ρ3, ρ_an),
 	       rel_l2_finite(ρc, ρ_an), rel_l2_finite(ρ_AL, ρ_an)
 end
@@ -133,7 +136,8 @@ function test_ex3(; N::Int)
 	ρ4 = compute_FNFT_Pade4(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(-1); h = h_pade4(T₁,T₂,N))
 	ρ3 = compute_FNFT_Pade3(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(-1); h = h_pade3(T₁,T₂,N))
 	ρc = compute_FNFT_Cayley(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int(-1); h = h_cayley(T₁,T₂,N))
-	ρ_AL, _ = compute_FNFT_AL(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(-1))
+	ρ_AL, _ = compute_FNFT_AL(signal, T₁, T₂, Complex(-λmax), Complex(λmax), Δζ, Int32(-1);
+		halved_timestep_extrapolation = false)
 	return rel_l2_finite(ρ4, ρ_an), rel_l2_finite(ρ3, ρ_an),
 	       rel_l2_finite(ρc, ρ_an), rel_l2_finite(ρ_AL, ρ_an)
 end

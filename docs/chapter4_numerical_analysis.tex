@@ -1,0 +1,675 @@
+% =============================================================================
+% Для аккуратного PDF этой главы в преамбуле основного документа подключи
+% (достаточно один раз):
+%
+%   \usepackage{graphicx}
+%   \graphicspath{{путь/к/каталогу/с/png/}}
+%
+%   \usepackage{float,placeins}   % [H]; без опции [section] (иначе часты лишние разрывы)
+%   \usepackage{booktabs}         % таблица без вертикальных линий
+%   \usepackage{subcaption}        % панели (a)/(b) в одной фигуре
+%   \usepackage{microtype}        % сглаживание переносов (по желанию)
+%   \usepackage{caption}
+%   \captionsetup{font=small,labelfont={bf,sf},textfont={it},skip=10pt}
+%   \captionsetup[subfigure]{labelformat=simple,labelsep=space,font=footnotesize}
+%   \usepackage{amsmath}        % окружение multline для \eqref{eq:rho-ex3-ref}
+%
+% В основном файле не вставляйте \FloatBarrier прямо перед подразделами этой главы:
+% при плотных рисунках [H] это часто даёт пустую страницу. Опция
+% \usepackage[section]{placeins} тоже провоцирует разрывы перед каждым \subsection.
+% =============================================================================
+
+\begingroup
+\raggedbottom
+\widowpenalty=10000
+\clubpenalty=10000
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{10pt plus 4pt minus 2pt}
+
+\section{Численный анализ реализации}
+\label{sec:num-analysis}
+
+Глава описывает, \emph{как} проверялась реализация прямого нелинейного
+преобразования Фурье (NFT): какие величины считались, на каких сетках,
+с чем сравнивались численные результаты. Параметры экспериментов и версия
+кода зафиксированы так, чтобы расчёты можно было повторить.
+
+В дискретной постановке под \emph{спектром на вещественной частоте}
+имеется набор значений коэффициента отражения
+$r(\zeta)=b(\zeta)/a(\zeta)$ на равномерной сетке
+$\{\zeta_{k}\}_{k=1}^{K}$ по спектральной переменной~$\zeta$.
+Для сравнения с эталоном используется та же нормировка, что и в прямом
+NFT реализации; на рисунках п.~\ref{ssec:four-examples} по оси~$\zeta$
+показана величина $\rho(\zeta)$ (численное решение Pad\'e-$4$ и
+аналитическая кривая).
+
+\subsection{Постановка измерений}
+\label{ssec:num-setup}
+
+\paragraph{Сетка по времени и дискретный сигнал.}
+Задаётся отрезок $[T_{-},T_{+}]$ и \emph{равномерная} сетка по времени с
+$N$ узлами. Шаг сетки
+\[
+    t_{n}=T_{-}+n\tau,\qquad n=0,\ldots,N-1,\qquad
+    \tau=\frac{T_{+}-T_{-}}{N-1}.
+\]
+В узлах задаётся дискретный потенциал $q_{n}:=q(t_{n})$ (либо значения
+$q(t)$ на непрерывной формуле, либо сразу дискретная постановка ---
+см.\ п.~\ref{ssec:four-examples}).
+
+\paragraph{Мера ошибки на спектральной сетке.}
+Пусть $\widehat{\rho}_{k}$ --- значение $\rho$, которое выдаёт алгоритм
+в точке $\zeta_{k}$, а $\rho^{\mathrm{ref}}_{k}$ --- эталон (в
+примерах п.~\ref{ssec:four-examples} он задан аналитически). Введём
+\emph{относительную} дискретную норму $L^{2}$ по всем $K$ точкам сетки
+по~$\zeta$:
+\begin{equation}
+    \mathcal{E}_{2}
+    \;:=\;
+    \left(
+        \frac{1}{K}\sum_{k=1}^{K}
+        \bigl|\widehat{\rho}_{k}-\rho^{\mathrm{ref}}_{k}\bigr|^{2}
+    \right)^{1/2}
+    \Bigg/
+    \left(
+        \frac{1}{K}\sum_{k=1}^{K}
+        \bigl|\rho^{\mathrm{ref}}_{k}\bigr|^{2}
+    \right)^{1/2}.
+    \label{eq:num-l2-def}
+\end{equation}
+Числитель --- среднеквадратичное отклонение численного $\rho$ от эталона,
+знаменатель --- масштаб (энергия эталона на сетке); при
+$\rho^{\mathrm{ref}}\equiv0$ формула вырождается, такие случаи в
+примерах ниже не рассматриваются. Величина $\mathcal{E}_{2}$ используется
+далее при сравнении методов и при изменении~$N$.
+
+\subsection{Четыре эталонных примера}
+\label{ssec:four-examples}
+
+Для проверки точности прямого NFT удобно брать потенциалы $q$, для
+которых коэффициент отражения $\rho^{\mathrm{ref}}(\zeta)$ на вещественной
+оси известен в явном виде. Ниже приведены четыре таких конфигурации; их
+параметры согласованы с расчётами ошибки $\mathcal{E}_{2}(N)$ в
+п.~\ref{ssec:num-convergence-N}.
+
+На рис.~\ref{fig:bench-sy}--\ref{fig:bench-ex3} для каждого примера в
+одинаковом порядке показаны: \textbf{(i)}~три панели сигнала
+$\mathrm{Re}\,q$, $\mathrm{Im}\,q$, $|q|$ по~$t$; \textbf{(ii)}~три
+панели спектра $\mathrm{Re}\,\rho$, $\mathrm{Im}\,\rho$, $|\rho|$ по~$\zeta$.
+Сплошные линии --- численное $\rho$ (Pad\'e-$4$, $N=2^{10}$, параметр
+схемы $h=15$), пунктир --- $\rho^{\mathrm{ref}}(\zeta)$ из формул под
+рисунком. Так видно и форму импульса, и качество совпадения спектра на
+выбранной сетке по~$\zeta$.
+
+Примеры~1 и~2 --- гладкие и кусочно-постоянный сигнал при $\kappa=+1$.
+Примеры~3 и~4 иллюстрируют более сложные ситуации: разрыв носителя
+потенциала ($\kappa=+1$) и локализованный импульс с комплексной
+модуляцией при $\kappa=-1$, когда вид $\rho^{\mathrm{ref}}(\zeta)$
+заметно отличается от первых двух.
+
+Для каждого рисунка под панелями указаны: краткая постановка, явный вид
+$q$ (или $q_{n}$) и формула эталонного \emph{нелинейного спектра}
+$\rho^{\mathrm{ref}}(\zeta)$ для сравнения с численным~$\rho$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.94\linewidth]{benchmark_example_01_SY_signal_spectrum.png}
+    \vspace{0.6em}
+    \begin{minipage}{0.94\linewidth}
+        \raggedright
+        \textbf{Пример~1 (Сацума--Яджима, $\kappa = +1$).}
+        Параметры: $A = 2{,}7$, $[T_{-},\,T_{+}] = [-32,\,32]$,
+        $\lambda_{\max} = 10$.
+        \begin{equation}
+            q(t) = A\,\operatorname{sech}(t),\qquad t \in [T_{-},\,T_{+}].
+            \label{eq:test-sy-signal}
+        \end{equation}
+        \textbf{Нелинейный спектр} (коэффициент отражения на вещественной
+        оси $\zeta\in\mathbb{R}$):
+        \begin{equation}
+            \rho^{\mathrm{ref}}(\zeta)=
+            -\frac{\Gamma\bigl(\tfrac12-\mathrm{i}\zeta+A\bigr)\,
+            \Gamma\bigl(\tfrac12-\mathrm{i}\zeta-A\bigr)}
+            {\Gamma\bigl(\tfrac12-\mathrm{i}\zeta\bigr)^{2}}\,
+            \frac{\sin\pi A}{\cosh\pi\zeta}\,.
+            \label{eq:rho-sy-ref}
+        \end{equation}
+    \end{minipage}
+    \refstepcounter{figure}\label{fig:bench-sy}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.94\linewidth]{benchmark_example_02_Rect_signal_spectrum.png}
+    \vspace{0.6em}
+    \begin{minipage}{0.94\linewidth}
+        \raggedright
+        \textbf{Пример~2 (прямоугольный импульс, $\kappa = +1$).}
+        Параметры: $A = 2$, $[T_{-},\,T_{+}] = [-1,\,1]$,
+        $\lambda_{\max} = 20$.
+        На равномерной сетке окна $q_{n} \equiv A$ для всех
+        $n = 0,\ldots,N-1$.
+        \begin{equation}
+            q_{n} = A,\qquad n = 0,\ldots,N-1.
+            \label{eq:test-rect-signal}
+        \end{equation}
+        \textbf{Нелинейный спектр} при постоянном $q\equiv A$ на $[T_{-},T_{+}]$:
+        \begin{equation}
+            \rho^{\mathrm{ref}}(\zeta)=
+            \frac{\bar A}{\mathrm{i}\,\zeta}\,\mathrm{e}^{-2\mathrm{i}\zeta T_{+}}
+            \left(
+                1-\frac{D}{\mathrm{i}\,\zeta}\,
+                \cot\bigl(D\,(T_{+}-T_{-})\bigr)
+            \right)^{-1},
+            \qquad
+            D=\sqrt{\zeta^{2}+|A|^{2}}\,.
+            \label{eq:rho-rect-ref}
+        \end{equation}
+    \end{minipage}
+    \refstepcounter{figure}\label{fig:bench-rect}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.94\linewidth]{benchmark_example_03_Ex2_signal_spectrum.png}
+    \vspace{0.6em}
+    \begin{minipage}{0.94\linewidth}
+        \raggedright
+        \textbf{Пример~3 (разрыв носителя потенциала, $\kappa = +1$).}
+        Параметры: $\alpha = 1$, $\beta = -1$,
+        $[T_{-},\,T_{+}] = [-12,\,0]$, $\lambda_{\max} = 60$,
+        $\gamma = \sqrt{\lvert\alpha\rvert^{2} + \beta^{2}}$.
+        На сетке с $T_{+} = 0$ выполняется $t_{n} \le 0$ для всех узлов.
+        \begin{equation}
+            q(t) =
+            \begin{cases}
+                -2\mathrm{i}\,\gamma\,\dfrac{\alpha}{\lvert\alpha\rvert}\,
+                \operatorname{sech}\bigl(2\gamma t + \operatorname{atanh}(\beta/\gamma)\bigr),
+                & t \le 0,\\[6pt]
+                0, & t > 0,
+            \end{cases}
+            \qquad t \in [T_{-},\,T_{+}].
+            \label{eq:test-ex2-signal}
+        \end{equation}
+        \textbf{Нелинейный спектр} для этого потенциала с разрывом носителя:
+        \begin{equation}
+            \rho^{\mathrm{ref}}(\zeta)=\frac{\alpha}{\zeta-\mathrm{i}\beta}\,.
+            \label{eq:rho-ex2-ref}
+        \end{equation}
+    \end{minipage}
+    \refstepcounter{figure}\label{fig:bench-ex2}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.94\linewidth]{benchmark_example_04_Ex3_signal_spectrum.png}
+    \vspace{0.6em}
+    \begin{minipage}{0.94\linewidth}
+        \raggedright
+        \textbf{Пример~4 (локализованный импульс с комплексной модуляцией,
+        $\kappa = -1$).}
+        Параметры: $G = 1{,}5$, $L = 0{,}04$, $Q = 5{,}5$,
+        $[T_{-},\,T_{+}] = [-1{,}5,\,1{,}5]$, $\lambda_{\max} = 250$.
+        \begin{equation}
+            q(t) = \frac{Q}{L}\,
+            \operatorname{sech}\!\left(\frac{t}{L}\right)^{\,1 - 2\mathrm{i}G},
+            \qquad t \in [T_{-},\,T_{+}].
+            \label{eq:test-ex3-signal}
+        \end{equation}
+        \textbf{Нелинейный спектр} ($\kappa=-1$; через гамма-функции):
+        \begin{multline}
+            \rho^{\mathrm{ref}}(\zeta)=
+            -\,2^{-2\mathrm{i}G}\,Q\,
+            \frac{\Gamma(d)\,\Gamma(f_{-})\,\Gamma(f_{+})}
+            {\Gamma(\overline{d})\,\Gamma(g_{-})\,\Gamma(g_{+})}\,,\\
+            d=\tfrac12+\mathrm{i}(\zeta L-G),\quad
+            f_{\pm}=\tfrac12-\mathrm{i}\bigl(\zeta L\pm\sqrt{G^{2}+Q^{2}}\bigr),\\
+            g_{\pm}=1-\mathrm{i}\bigl(G\pm\sqrt{G^{2}+Q^{2}}\bigr).
+            \label{eq:rho-ex3-ref}
+        \end{multline}
+    \end{minipage}
+    \refstepcounter{figure}\label{fig:bench-ex3}
+\end{figure}
+
+\subsection{Сходимость по числу узлов $N$}
+\label{ssec:num-convergence-N}
+
+\textbf{Цель.}
+Проверить, как при увеличении числа узлов~$N$ на носителе $[T_{-},T_{+}]$
+уменьшается относительная ошибка~\eqref{eq:num-l2-def} между численным
+$\rho(\zeta_{k})$ и эталоном $\rho^{\mathrm{ref}}(\zeta_{k})$ на одной и
+той же сетке $\{\zeta_{k}\}_{k=1}^{K}$. Те же четыре потенциала, что в
+п.~\ref{ssec:four-examples}; для каждого фиксированного~$N$ пересчитывается
+сигнал $q_{n}$ и заново строится спектр.
+
+\textbf{Сравниваемые методы.}
+Один и тот же эксперимент повторяется для четырёх реализаций прямого NFT:
+Pad\'e с $n=4$, Pad\'e с $n=3$, схема Кэли и метод Ablowitz--Ladik
+(FNFT\_AL). Для FNFT\_AL в коде отключена встроенная
+двухсеточная экстраполяция по шагу (\texttt{halved\_timestep\_extrapolation=false}); внешнее улучшение по сеткам для
+AL рассматривается в п.~\ref{ssec:richardson-formal}.
+
+\medskip
+\textbf{Что ожидается на качественном уровне.}
+Шаг по времени $\tau=(T_{+}-T_{-})/(N-1)$ примерно обратно пропорционален
+$N$: при удвоении~$N$ шаг примерно вдвое меньше.
+У Pad\'e высокого порядка и Cayley ошибка к эталону падает быстро
+(в гладких примерах на графике виден крутой спад, согласующийся с высоким
+порядком по~$\tau$, порядка $O(\tau^{6})$ на используемых~$N$).
+У FNFT\_AL кривая $\mathcal{E}_{2}(N)$ заметно положе: метод строит
+коэффициент отражения уже для \emph{дискретной} задачи рассеяния
+Ablowitz--Ladik по сеточному сигналу $\{q_{n}\}$, тогда как
+$\rho^{\mathrm{ref}}(\zeta_{k})$ задан замкнутыми формулами для
+\emph{непрерывной} пары Захарова--Шабата с тем же $q(t)$. Это разные
+спектральные постановки, связанные лишь через дискретизацию
+$q_{n}\approx q(t_{n})$; при росте~$N$ они сближаются не так быстро, как
+аппроксимация одной и той же непрерывной задачи у Pad\'e/Cayley, поэтому
+ошибка к~$\rho^{\mathrm{ref}}$ убывает медленнее. На
+рис.~\ref{fig:L2-vs-N} это удобно описать как эффективный
+\emph{первый порядок} (в окне по~$N$ ошибка ведёт себя примерно как
+$\propto N^{-1}$).
+Серые пунктиры $O(\tau^{2})$ и $O(\tau^{6})$ на рисунке --- только
+\emph{ориентиры наклона} на логарифмической сетке, а не утверждение, что
+каждая кривая точно совпадает с одной из этих степеней.
+
+\medskip
+\textbf{Нижнее плато ошибки (порядка $10^{-10}$).}
+На рис.~\ref{fig:L2-vs-N} у Pad\'e и Cayley после крутого спада
+$\mathcal{E}_{2}(N)$ с ростом числа узлов кривая входит в
+\emph{нижнее плато} порядка $10^{-10}$--$10^{-11}$: дальнейшее
+измельчение сетки по времени почти не уменьшает ошибку к эталону.
+Важно разделить два уровня.
+
+\smallskip
+\noindent\emph{Математика дискретной схемы vs.\ машинная реализация.}
+Представление прямого NFT через полиномы (рациональные функции) от
+спектральной переменной и быстрая свёртка по времени --- это
+\emph{вычислительная форма} той же дискретной постановки: в точной
+арифметике она \emph{не добавляет} к порядку аппроксимации по~$\tau$
+отдельной «цены полиномам''. Плато на графике --- это не следствие
+того, что «из\-за полиномов'' схема перестаёт быть высокого порядка;
+оно появляется, когда убывающая \emph{дискретизационная} ошибка
+сравнивается с веткой, которую задают \emph{округление в
+\texttt{Float64}} и \emph{численная обусловленность} (длинная цепочка
+операций, оценка высоких степеней на сетке, переход к
+$\rho=b/a$).
+
+\smallskip
+\noindent\emph{Машинная единица и грубый бюджет накопления.}
+Все вычисления в IEEE~754 (\texttt{Float64}); положим
+\begin{equation}
+    \mathsf{u}:=2^{-53}\approx1.1\cdot10^{-16}.
+    \label{eq:float-rounding-unit}
+\end{equation}
+Если грубо считать, что на цепочке из~$m$ независимых влияний
+относительной погрешности порядка~$\mathsf{u}$ накопленный фактор
+имеет вид $\prod_{i}(1+\varepsilon_{i})$, $|\varepsilon_{i}|\le\mathsf{u}$,
+то при $m\mathsf{u}<1$
+\begin{equation}
+    \Bigl|\prod_{i=1}^{m}(1+\varepsilon_{i})-1\Bigr|
+    \le \mathrm{e}^{m\mathsf{u}}-1
+    \le \frac{m\mathsf{u}}{1-m\mathsf{u}}
+    =:\gamma_{m}.
+    \label{eq:gamma-bound}
+\end{equation}
+Типично $m$ по порядку не меньше, чем $\mathcal{O}(N)$ шагов по
+времени или $\mathcal{O}(N\log N)$ при доминировании БПФ; это
+лишь \emph{мажоранта} по числу операций, а не точное значение
+погрешности на каждом сигнале.
+
+\smallskip
+\noindent\emph{Коэффициенты, оценка и $\kappa_{\mathrm{Wil}}$.}
+Пусть уже построены коэффициенты $\widetilde{a}_{k}=a_{k}(1+\delta_{k})$,
+$|\delta_{k}|\le\varepsilon_{a}$,
+$\varepsilon_{a}:=\max_{k}|\delta_{k}|$ --- характерный масштаб
+относительной погрешности коэффициентов многочлена
+$P(\cdot)=\sum_{k}a_{k}(\cdot)^{k}$ (для числителей $a$ или $b$).
+При оценке в точке спектра из неравенства треугольника
+\begin{equation}
+    \frac{|\widetilde{P}(z)-P(z)|}{|P(z)|}
+    \le \kappa_{\mathrm{Wil}}(z)\,\varepsilon_{a},
+    \qquad
+    \kappa_{\mathrm{Wil}}(z)
+    :=\frac{\sum_{k=0}^{n}|a_{k}|\,|z|^{k}}{|P(z)|},
+    \qquad P(z)\neq0.
+    \label{eq:wilk-cond}
+\end{equation}
+(в коде удобно оценивать по переменной~$w$ на $|w|=1$, тогда
+$|w|^{k}=1$ и числитель совпадает с $\ell_{1}$-нормой коэффициентов).
+\textbf{Общее} умножение всех $a_{k}$ и значения $P(z)$ на одну и ту
+же ненулевую константу~$\lambda$ \emph{не меняет} $\kappa_{\mathrm{Wil}}(z)$ ---
+поэтому сокращение общих знаменателей в~$\rho=b/a$ (см.\ замечание
+ниже) не ``убирает'' обусловленность оценки полинома относительно
+возмущений коэффициентов. На части узлов $|P|$ мало ---
+$\kappa_{\mathrm{Wil}}$ велико, и в $\rho=b/a$ добавляется
+чувствительность к малым знаменателям. Нижний слой
+$\mathcal{E}_{2}$ --- это пересечение убывающей дискретизационной
+ошибки с такой \emph{веткой округления и обусловленности}, а не
+«плата именно за выбор полиномиальной алгебры''.
+
+\medskip
+\noindent\textbf{Замечание (рациональные элементы и знаменатели).}
+На шагах рекурсии по времени элементы матриц перехода ---
+рациональные функции спектральной переменной; удобно параметризовать
+её через $w$ на $|w|=1$. На фиксированном шаге все элементы можно
+привести к общему знаменателю и записать матрицу как
+$D^{-1}(w)$ умножить на матрицу с полиномиальными в~$w$ числителями.
+При перемножении слоёв в числителях и знаменателях накапливаются
+произведения таких множителей; при вычислении
+$\rho(\zeta_{k})=b(\zeta_{k})/a(\zeta_{k})$ общие скалярные
+множители в числителе и знаменателе \emph{сокращаются}, поэтому их
+не обязательно хранить и не обязательно явно перемножать при
+склейке промежуточных матриц (например, на шаге~3 схемы). Это
+снижает стоимость и переполнения, но \emph{не отменяет} накопление
+ошибки округления в коэффициентах числителей и не уменьшает
+$\kappa_{\mathrm{Wil}}$ для оценки $P$ общим масштабом.
+
+\medskip
+\textbf{Дополнительный анализ (структура вкладов в $\mathcal{E}_{2}$).}
+\begin{itemize}
+    \item \emph{Дискретизация vs.\ округление.}
+    При малых~$N$ обычно доминирует невязка между дискретной моделью и
+    аналитическим эталоном; при росте~$N$ она убывает, пока не
+    сравняется с вкладом округления в длинной численной цепочке
+    (рекурсия по времени, БПФ-свёртки, оценка на спектральной сетке) и в
+    вычислении эталона в \texttt{Float64}.
+    \item \emph{Плато на рис.~\ref{fig:L2-vs-N}.}
+    Нижний слой $10^{-10}$--$10^{-11}$ --- не «плата за полиномиальную
+    запись'': в точной арифметике она эквивалентна дискретной схеме.
+    Это пересечение убывающей дискретизационной ветви с ветвью
+    округления и обусловленности (в~т.\,ч.\ \eqref{eq:wilk-cond} для
+    оценки числителей и чувствительность $\rho=b/a$); дальнейшее
+    измельчение сетки почти не уменьшает ошибку, пока не меняется
+    арифметика или не ослабляются узкие места.
+    \item \emph{FNFT\_AL vs.\ Pad\'e/Cayley.}
+    Для AL эталон $\rho^{\mathrm{ref}}$ относится к непрерывной
+    паре Захарова--Шабата, а вычислительный объект --- к дискретному
+    рассеянию Ablowitz--Ladik на $\{q_{n}\}$; дополнительная
+    модельная невязка объясняет более пологий спад
+    $\mathcal{E}_{2}(N)$ по сравнению с методами, непосредственно
+    аппроксимирующими ту же непрерывную постановку.
+    \item \emph{Обусловленность на спектральной сетке.}
+    На отдельных $\zeta_{k}$ малый $|a(\zeta_{k})|$ (после перехода к
+    оценке на окружности --- малый $|P(z)|$) раздувает
+    $\kappa_{\mathrm{Wil}}$ в~\eqref{eq:wilk-cond} и усиливает вклад
+    округления при формировании $\rho=b/a$ из уже вычисленных
+    приближений к $a$ и~$b$.
+    \item \emph{Связь с п.~\ref{ssec:czt-nfft}.}
+    Быстрая оценка полиномов $a,b$ на фазовой сетке (CZT или NFFT) ---
+    отдельный источник погрешности и стоимости; он не снимает
+    ограничения~\eqref{eq:wilk-cond}, но меняет накопление ошибки по
+    сравнению с наивной подстановкой.
+\end{itemize}
+
+\medskip
+\textbf{Как читать рис.~\ref{fig:L2-vs-N}.}
+Четыре панели сверху вниз --- четыре эталона из
+п.~\ref{ssec:four-examples}. По горизонтали отложено $\log_{2}N$, по
+вертикали --- $\log_{10}\mathcal{E}_{2}$. На каждой панели четыре кривые
+(четыре метода) и две опорные прямые; по наклону видно, какие методы
+дают быстрый спад ошибки при измельчении сетки, а какие --- нет.
+
+% Рисунок 4×1 по высоте не помещается вместе с длинным текстом подраздела:
+% перенос на новую страницу и ограничение высоты с keepaspectratio.
+\clearpage
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.97\linewidth}
+        \centering
+        \setlength{\fboxsep}{3pt}
+        \setlength{\fboxrule}{0.35pt}
+        \fbox{%
+            \includegraphics[
+                width=\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax,
+                height=0.76\textheight,
+                keepaspectratio
+            ]{L2_error_vs_N.png}%
+        }
+    \end{minipage}
+    \vspace{0.35em}
+    \caption[Сходимость $\mathcal{E}_{2}$ по $N$ для четырёх методов]{%
+        \parbox[t]{0.96\linewidth}{%
+        \raggedright
+        Относительная ошибка~\eqref{eq:num-l2-def} в зависимости от~$N$
+        для четырёх эталонных конфигураций (четыре панели сверху вниз).
+        Кривые: Pad\'e-$n{=}4$, Pad\'e-$n{=}3$, Cayley, FNFT\_AL
+        (\texttt{halved\_timestep\_extrapolation=false}); серые пунктиры --- опорные наклоны
+        $O(\tau^{2})$ и $O(\tau^{6})$.
+        У FNFT\_AL кривая положе: в этом окне по~$N$ виден эффективный
+        первый порядок по сравнению с Pad\'e и Cayley.%
+        }}
+    \label{fig:L2-vs-N}
+\end{figure}
+
+\subsection{Экстраполяция Ричардсона}
+\label{ssec:richardson-formal}
+
+Под \emph{экстраполяцией Ричардсона} понимают приём уточнения численного
+приближения $A(h)$ к пределу $A_{\star}=\lim_{h\to0}A(h)$, если при
+уменьшении параметра дискретизации (в наших экспериментах
+$h\sim\tau\sim 1/N$) погрешность допускает асимптотическое разложение с
+\emph{известным} ведущим порядком~$h^{p}$.
+Предположим, что для достаточно малых~$h$
+\[
+    A(h)=A_{\star}+c\,h^{p}+O(h^{p+1}),\qquad p\in\mathbb{N}.
+\]
+Тогда значение на вдвое более мелкой сетке $A(h/2)$ содержит тот же
+ведущий член с коэффициентом $(1/2)^{p}$; линейная комбинация
+\begin{equation}
+    R_{p}[A](h):=\frac{2^{p}A(h/2)-A(h)}{2^{p}-1}
+    =A_{\star}+O(h^{p+1})
+    \label{eq:rich-def}
+\end{equation}
+устраняет ошибку порядка~$h^{p}$ и оставляет следующий порядок малости.
+Повторное применение той же конструкции к последовательности вложенных
+сеток $h,\,h/2,\,h/4,\ldots$ (ромберговская таблица) повышает эффективный
+порядок, пока не начинает доминировать ошибка округления или нарушается
+структура разложения (на практике это видно по «полу» на
+графике~$\mathcal{E}_{2}(N)$).
+
+В прямом NFT величина $A(h)$ --- это вектор значений $\rho(\zeta_{k})$ на
+фиксированной $\zeta$-сетке длины~$K$; аргументом экстраполяции служит
+семейство \emph{вложенных} равномерных сеток по~$t$ с числами узлов
+$N,\,2N,\,4N,\ldots$ Для каждого метода задаётся локальный показатель~$p$
+в~\eqref{eq:rich-def}: для FNFT\_AL берут $p=2$ (ошибка дискретизации
+Ablowitz--Ladik по чётным степеням~$\tau$), для Pad\'e и Cayley --- $p=6$.
+Эталонный сигнал на каждой длине~$N$ формируется \emph{аналитически},
+без интерполяции между сетками, иначе появилась бы лишняя погрешность
+$O(\tau^{2})$, маскирующая высокие порядки.
+
+Во всех вызовах \texttt{compute\_FNFT\_AL} в этом разделе встроенная
+экстраполяция Ричардсона в коде Julia отключена
+(\texttt{halved\_timestep\_extrapolation=false}); комбинации вида~\eqref{eq:rich-def}
+применяются только \emph{снаружи} к парам решений на вложенных сетках.
+Число таких внешних шагов для каждого метода на
+рис.~\ref{fig:richardson-pair} обозначено целым неотрицательным
+параметром~$k$ (уровень сгущения сетки): $k=0$ соответствует одному
+расчёту на базовой сетке, $k=1$ --- одной комбинации~\eqref{eq:rich-def}
+и~т.\,д.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[t]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{richardson_error_vs_N.png}
+        \caption{Относительная ошибка $\mathcal{E}_{2}(N)$.}
+        \label{fig:richardson-err}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{richardson_time_vs_N.png}
+        \caption{Время вычисления vs.\ $N$.}
+        \label{fig:richardson-time}
+    \end{subfigure}
+    \caption{Влияние экстраполяции Ричардсона по вложенным сеткам
+    (формула~\eqref{eq:rich-def}) на точность и стоимость вычислений.}
+    \label{fig:richardson-pair}
+\end{figure}
+
+\subsection{CZT и NFFT}
+\label{ssec:czt-nfft}
+
+Оба подхода решают одну техническую задачу: \textbf{быстро вычислить
+значения полинома} $P(z)=\sum_{n=0}^{L-1}c_{n}z^{n}$ (в прямом NFT это
+коэффициенты $a(z)$ и $b(z)$) на заданном конечном наборе точек на
+единичной окружности (после перехода к $z=\mathrm{e}^{\mathrm{i}\theta}$
+или сопряжённой дуге в зависимости от соглашений в коде).
+
+\paragraph{chirp-$z$ преобразование (CZT, алгоритм Блюстейна).}
+Если точки оценки образуют геометрическую прогрессию на комплексной
+плоскости, $z_{k}=\alpha\,W^{-k}$, то последовательность
+$X_{k}=\sum_{n}c_{n}\,z_{k}^{-n}$ совпадает со \emph{циклической
+свёрткой} исходного массива с \emph{чирп}-ядром; её можно вычислить
+двумя БПФ длины порядка $L{+}K$ (метод Блюстейна). Математически это
+опирается на представление $n k=\tfrac12 n^{2}+\tfrac12 k^{2}-\tfrac12(n-k)^{2}$
+и на теорему о свёртке/произведении в частотной области. Недостаток ---
+накопление ошибок округления в фазовых множителях вида $W^{n^{2}/2}$ при
+больших степенях $L\sim\mathcal{O}(N)$: эффективная погрешность может
+масштабироваться примерно как $\mathcal{O}(L^{2}\varepsilon)$ в худшем
+случае, где $\varepsilon$ --- машинная точность.
+
+\begin{minipage}{\linewidth}
+\small
+\begin{verbatim}
+// CZT (Bluestein): X[k] = sum_{n=0}^{L-1} c[n] * (alpha * W^{-k})^{-n}
+// Вход: c[0..L-1], комплексные alpha, W, число точек K. Выход: X[0..K-1].
+1.  Для n = 0 .. L-1:   y[n] = c[n] * alpha^{-n} * W^{n*n/2}
+2.  Дополнить y нулями до длины M >= L+K-1 (удобно до степени двойки)
+3.  Построить чирп-ядро h[s] = W^{-s*s/2} на нужном диапазоне индексов s
+4.  t = IFFT( FFT(y) .* FFT(h) )          // циклическая свёртка через БПФ
+5.  Для k = 0 .. K-1:   X[k] = t[k] * W^{-k*k/2}
+\end{verbatim}
+\end{minipage}
+
+\paragraph{NFFT (быстрое преобразование на неравномерной решётке, KKP).}
+Нужно вычислить суммы
+$f(x_{j})=\sum_{n=0}^{L-1} c_{n}\,\mathrm{e}^{-2\pi\mathrm{i} x_{j} n}$,
+где $x_{j}\in[0,1)$ \emph{произвольны} (не совпадают с узлами стандартного
+БПФ). Идея: аппроксимировать $\mathrm{e}^{-2\pi\mathrm{i} x_{j}n}$ как
+короткую линейную комбинацию значений длинного БПФ на равномерной
+решётке с передискретизацией $\sigma{>}1$; веса задаются сглаживающей
+функцией (окном Кайзера/Бесселя) ширины~$2m{+}1$. Ошибка аппроксимации по
+параметру~$m$ убывает экспоненциально, а вычислительная сложность
+$\mathcal{O}(m\,L\log L)$ не содержит квадратичного усиления по~$L$,
+характерного для наивной потери точности в длинной CZT.
+
+\begin{minipage}{\linewidth}
+\small
+\begin{verbatim}
+// NFFT: f(x_j) = sum_{n=0}^{L-1} c[n] * exp(-2i*pi*x_j*n),  j = 1..J
+// Параметры: oversampling sigma > 1, полуширина окна m, длина K = round(sigma*L).
+1.  Для каждого n: разложить exp(-2i*pi*x_j*n) ~ sum_{l=-m}^{m} g_m(l) * hatF_{k(n,j,l)}
+    (линейная комбинация соседних гармоник равномерной решётки БПФ)
+2.  Вычислить одномерное БПФ длины K:  hatF = FFT( ... ) на равномерной сетке
+3.  Для каждого j: локально накопить вклад оконных коэффициентов g_m в f(x_j)
+4.  (Варианты adjoint NFFT для сопряжённых задач --- симметричная схема)
+\end{verbatim}
+\end{minipage}
+
+\noindent
+Рисунок~\ref{fig:czt-nfft-pair}: на панели~\subref{fig:pade-czt-nfft}
+сравниваются Pad\'e и Cayley при оценке полиномов на $\zeta$-сетке,
+специально согласованной с равномерной сеткой в переменной
+$\theta_{w}=2\arctan(\tau\zeta/h)$, чтобы CZT применялся без
+дополнительной интерполяции; на панели~\subref{fig:richardson-al-nfft}
+для FNFT\_AL с \texttt{halved\_timestep\_extrapolation=false} сопоставляются две реализации
+финальной оценки $a(z),b(z)$ --- через стандартный CZT и через NFFT с
+теми же фазовыми поправками (см.\ \texttt{richardson\_AL\_nfft.jl}).
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[t]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{pade_cayley_czt_vs_nfft_error_vs_N.png}
+        \caption{Pad\'e и Cayley: сравнение NFFT и CZT по ошибке.}
+        \label{fig:pade-czt-nfft}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{richardson_AL_nfft_error_vs_N.png}
+        \caption{FNFT\_AL при \texttt{halved\_timestep\_extrapolation=false}: NFFT vs CZT.}
+        \label{fig:richardson-al-nfft}
+    \end{subfigure}
+    \caption{Сравнение способов оценки спектральных сумм (NFFT и CZT).}
+    \label{fig:czt-nfft-pair}
+\end{figure}
+
+\subsection{Временная сложность и константа
+\texorpdfstring{$T(N)\approx C\,N\log_{2}^{2}N$}{T(N)≈C N log\_2\string^2 N}}
+\label{ssec:time-const}
+
+\begin{equation}
+    T(N)\approx C\,N\log_{2}^{2}N.
+    \label{eq:TN-regression}
+\end{equation}
+
+\begin{table}[H]
+    \centering
+    \caption{Оценка коэффициента $C$ в~\eqref{eq:TN-regression} (секунды);
+    значения получены из того же серии замеров времени, что и
+    рисунки~\ref{fig:richardson-err}--\ref{fig:richardson-time}.}
+    \label{tab:C-fit}
+    \begin{tabular}{@{}lcc@{}}
+        \toprule
+        метод & уровень экстраполяции, $k$ & $C$ \\
+        \midrule
+        AL & $0$ & $2.134\cdot10^{-8}$ \\
+        AL & $1$ & $6.836\cdot10^{-8}$ \\
+        AL & $2$ & $1.708\cdot10^{-7}$ \\
+        Cayley & $0$ & $1.593\cdot10^{-7}$ \\
+        Cayley & $1$ & $5.104\cdot10^{-7}$ \\
+        Pad\'e-$3$ & $0$ & $3.800\cdot10^{-7}$ \\
+        Pad\'e-$3$ & $1$ & $1.301\cdot10^{-6}$ \\
+        Pad\'e-$4$ & $0$ & $5.139\cdot10^{-7}$ \\
+        Pad\'e-$4$ & $1$ & $1.729\cdot10^{-6}$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Дополнительные измерения}
+\label{ssec:extra}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[t]{0.36\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{dataset_timing.png}
+        \caption{Время сборки датасета.}
+        \label{fig:dataset-timing}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.62\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{dataset_samples.png}
+        \caption{Примеры семплов датасета.}
+        \label{fig:dataset-samples}
+    \end{subfigure}
+    \caption{Дополнительные эксперименты по генерации обучающей выборки.}
+    \label{fig:dataset-pair}
+\end{figure}
+
+\subsection{Сводка}
+\label{ssec:num-summary}
+
+\begin{enumerate}
+    \item Рисунки~\ref{fig:bench-sy}--\ref{fig:bench-ex3} иллюстрируют
+    четыре конфигурации п.~\ref{ssec:four-examples}; аналитические
+    $\rho^{\mathrm{ref}}(\zeta)$ заданы в~\eqref{eq:rho-sy-ref}--\eqref{eq:rho-ex3-ref},
+    для первых двух примеров см.\ также \eqref{eq:test-sy-signal},~\eqref{eq:test-rect-signal}.
+    \item Рисунок~\ref{fig:L2-vs-N}: $\mathcal{E}_{2}(N)$ для Pad\'e,
+    Cayley и FNFT\_AL; для AL при \texttt{halved\_timestep\_extrapolation=false}~---
+    эффективный первый порядок сходимости (см.\ п.~\ref{ssec:num-convergence-N}).
+    \item Рисунок~\ref{fig:richardson-pair}
+    (\subref{fig:richardson-err}, \subref{fig:richardson-time}):
+    экстраполяция Ричардсона по вложенным сеткам~\eqref{eq:rich-def}.
+    \item Рисунок~\ref{fig:czt-nfft-pair}
+    (\subref{fig:pade-czt-nfft}, \subref{fig:richardson-al-nfft}):
+    сравнение NFFT и CZT; для панели~\subref{fig:richardson-al-nfft} ---
+    FNFT\_AL с \texttt{halved\_timestep\_extrapolation=false}.
+    \item Таблица~\ref{tab:C-fit}: константы $C$
+    в~\eqref{eq:TN-regression}.
+\end{enumerate}
+
+\endgroup
