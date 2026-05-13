@@ -1,0 +1,10 @@
+method,k_levels,p_local,C_const_N_log2N,units=sec_per_N_log2N
+AL,0,2,2.210327e-08
+AL,1,2,6.736885e-08
+AL,2,2,1.747110e-07
+Cayley,0,6,1.596661e-07
+Cayley,1,6,5.540287e-07
+Pade3,0,6,4.077018e-07
+Pade3,1,6,1.290900e-06
+Pade4,0,6,6.175516e-07
+Pade4,1,6,1.817185e-06

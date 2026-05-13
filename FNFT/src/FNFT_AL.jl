@@ -12,7 +12,7 @@ include("../include/S_matrix.jl")
 using .SMatrix
 using .SMatrix: SMatrixFFTWorkspace, matmul_smart!
 
-export compute_FNFT_AL
+export compute_FNFT_AL, czt
 
 function preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 	tmp_mat = S_matrix_empty_m_degree(M, T)
