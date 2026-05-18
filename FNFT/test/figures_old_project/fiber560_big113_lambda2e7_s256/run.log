@@ -1,0 +1,14 @@
+WARNING: ignoring conflicting import of FNFT_Cayley.compute_FNFT_Cayley into Main
+Волокно L = 560 km, n_g = 1.4680
+Время распространения t_prop = 0.002742 s = 2.7422 ms
+Символьная частота R_s = 9.000e+10 Hz (τ₀ = 11.1111 ps)
+Диапазон ζ: [-2.000e+07, 2.000e+07] (λ_max = 2.000e+07)
+[33m[1m┌ [22m[39m[33m[1mWarning: [22m[39mτ_sub отличается от s·τ₀ (хвост выборки)
+[33m[1m│ [22m[39m  τ_sub = 2.8445752278438542e-9
+[33m[1m│ [22m[39m  τ_stride = 2.8444444444444444e-9
+[33m[1m│ [22m[39m  (N - 1) * s = 4154112
+[33m[1m│ [22m[39m  Llen - 1 = 4154303
+[33m[1m└ [22m[39m[90m@ Main ~/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/scripts/fiber560_nft_spectra.jl:623[39m
+Равномерная выборка: N=16228, stride s=256, τ_sub=2.8446e-09 s (s·τ₀=2.8444e-09 s)
+Диапазон ζ: [-2.000e+07, 2.000e+07] (λ_max = 2.000e+07)
+NFT (cayley): y1 …

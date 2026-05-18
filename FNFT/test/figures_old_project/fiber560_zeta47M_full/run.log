@@ -1,0 +1,27 @@
+WARNING: ignoring conflicting import of FNFT_Cayley.compute_FNFT_Cayley into Main
+Волокно L = 560 km, n_g = 1.4680
+Время распространения t_prop = 0.002742 s = 2.7422 ms
+Символьная частота R_s = 9.000e+10 Hz (τ₀ = 11.1111 ps)
+Диапазон ζ: [-4.700e+07, 4.700e+07] (λ_max = 4.700e+07)
+[33m[1m┌ [22m[39m[33m[1mWarning: [22m[39mτ_sub отличается от s·τ₀ (хвост выборки)
+[33m[1m│ [22m[39m  τ_sub = 3.88890105837045e-10
+[33m[1m│ [22m[39m  τ_stride = 3.8888888888888887e-10
+[33m[1m│ [22m[39m  (N - 1) * s = 4154290
+[33m[1m│ [22m[39m  Llen - 1 = 4154303
+[33m[1m└ [22m[39m[90m@ Main ~/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/scripts/fiber560_nft_spectra.jl:656[39m
+Равномерная выборка: N=118695, stride s=35, τ_sub=3.8889e-10 s (s·τ₀=3.8889e-10 s), оценка пика RAM≈2.37 GiB
+Сетка ζ: Δζ=7.919524e+02 (цель NaN), τ(NFT)=3.888901e-10 s
+Диапазон ζ: [-4.700e+07, 4.700e+07] (λ_max = 4.700e+07)
+NFT (cayley): y1 …
+  8.2 s
+NFT (cayley): x1 …
+  11.7 s
+NFT (cayley): y2 …
+  6.3 s
+NFT (cayley): x2 …
+  6.0 s
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta47M_full/fiber560_rho_wide_X_Re.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta47M_full/fiber560_rho_wide_X_Im.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta47M_full/fiber560_rho_wide_Y_Re.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta47M_full/fiber560_rho_wide_Y_Im.png
+Отчёт: FNFT/test/figures_old_project/fiber560_zeta47M_full/fiber560_report.txt

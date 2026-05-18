@@ -1,0 +1,29 @@
+WARNING: ignoring conflicting import of FNFT_Cayley.compute_FNFT_Cayley into Main
+Волокно L = 560 km, n_g = 1.4680
+Время распространения t_prop = 0.002742 s = 2.7422 ms
+Символьная частота R_s = 9.000e+10 Hz (τ₀ = 11.1111 ps)
+Диапазон ζ: [-4.803e+07, 4.803e+07] (λ_max = 4.803e+07)
+[33m[1m┌ [22m[39m[33m[1mWarning: [22m[39mτ_sub отличается от s·τ₀ (хвост выборки)
+[33m[1m│ [22m[39m  τ_sub = 8.888903866690716e-11
+[33m[1m│ [22m[39m  τ_stride = 8.888888888888889e-11
+[33m[1m│ [22m[39m  (N - 1) * s = 4154296
+[33m[1m│ [22m[39m  Llen - 1 = 4154303
+[33m[1m└ [22m[39m[90m@ Main ~/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/scripts/fiber560_nft_spectra.jl:589[39m
+Равномерная выборка: N=519288, stride s=8, τ_sub=8.8889e-11 s (s·τ₀=8.8889e-11 s)
+Диапазон ζ: [-4.803e+07, 4.803e+07] (λ_max = 4.803e+07)
+NFT (cayley): y1 …
+  46.1 s
+NFT (cayley): x1 …
+  59.6 s
+NFT (cayley): y2 …
+  79.8 s
+NFT (cayley): x2 …
+  62.0 s
+julia(21126) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_spectra.png
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_evolved_spectra.png
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_wide_X_Re.png
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_wide_X_Im.png
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_wide_Y_Re.png
+Сохранено: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_rho_wide_Y_Im.png
+Отчёт: /Users/igoraleksandrov/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/test/figures_old_project/fiber560_s8_safe_ram_lambda4.802513e7/fiber560_report.txt

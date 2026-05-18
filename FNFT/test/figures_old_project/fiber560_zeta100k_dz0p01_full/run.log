@@ -1,0 +1,36 @@
+WARNING: ignoring conflicting import of FNFT_Cayley.compute_FNFT_Cayley into Main
+Волокно L = 560 km, n_g = 1.4680
+Время распространения t_prop = 0.002742 s = 2.7422 ms
+Символьная частота R_s = 9.000e+10 Hz (τ₀ = 11.1111 ps)
+Диапазон ζ: [-1.000e+05, 1.000e+05] (λ_max = 1.000e+05)
+Цель по сетке ζ: Δζ=0.01 → N_ζ=20000001 (ζ∈[-1e+05,1e+05]); подбор stride по RAM
+[33m[1m┌ [22m[39m[33m[1mWarning: [22m[39mτ_sub отличается от s·τ₀ (хвост выборки)
+[33m[1m│ [22m[39m  τ_sub = 3.88890105837045e-10
+[33m[1m│ [22m[39m  τ_stride = 3.8888888888888887e-10
+[33m[1m│ [22m[39m  (N - 1) * s = 4154290
+[33m[1m│ [22m[39m  Llen - 1 = 4154303
+[33m[1m└ [22m[39m[90m@ Main ~/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/scripts/fiber560_nft_spectra.jl:656[39m
+Равномерная выборка: N=118695, stride s=35, τ_sub=3.8889e-10 s (s·τ₀=3.8889e-10 s), оценка пика RAM≈2.37 GiB
+Сетка ζ: Δζ=1.685005e+00 (цель 0.01), τ(NFT)=3.888901e-10 s
+[33m[1m┌ [22m[39m[33m[1mWarning: [22m[39mN < N_ζ из --delta-zeta: tree_storage=:full не влезает в --mem-budget-gb
+[33m[1m│ [22m[39m  N = 118695
+[33m[1m│ [22m[39m  N_target = 20000001
+[33m[1m│ [22m[39m  delta_zeta_actual = 1.6850051392656749
+[33m[1m│ [22m[39m  mem_budget_gb = 2.4
+[33m[1m└ [22m[39m[90m@ Main ~/Desktop/C++ contest/course_work/fast_AL_NFT/FNFT/scripts/fiber560_nft_spectra.jl:673[39m
+Диапазон ζ: [-1.000e+05, 1.000e+05] (λ_max = 1.000e+05)
+NFT (cayley): y1 …
+  31.3 s
+NFT (cayley): x1 …
+  61.4 s
+NFT (cayley): y2 …
+  50.8 s
+NFT (cayley): x2 …
+  31.6 s
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_spectra.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_evolved_spectra.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_wide_X_Re.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_wide_X_Im.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_wide_Y_Re.png
+Сохранено: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_rho_wide_Y_Im.png
+Отчёт: FNFT/test/figures_old_project/fiber560_zeta100k_dz0p01_full/fiber560_report.txt
