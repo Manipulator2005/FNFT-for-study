@@ -1,5 +1,5 @@
 module Polynomials
-using FFTW, ..FFT_setup
+using FFTW, AbstractFFTs, GenericFFT, ..FFT_setup
 
 export Polynomial, add!, mul!, set_degree!, Polynomial_empty_with_degree, copy_polynomial!, czt
 
@@ -149,12 +149,12 @@ function czt(coefs::AbstractVector{Complex{T}}, α::Complex{T}, c::Complex{T}, N
 	v_pad = zeros(Complex{T}, L)
 	v_pad[1:vlen] .= v
 
-	fft!(y_pad)
-	fft!(v_pad)
+	AbstractFFTs.fft!(y_pad)
+	AbstractFFTs.fft!(v_pad)
 	@inbounds for i in 1:L
 		y_pad[i] *= v_pad[i]
 	end
-	ifft!(y_pad)
+	AbstractFFTs.ifft!(y_pad)
 
 	result = zeros(Complex{T}, N)
 	@inbounds for k in 0:(N - 1)

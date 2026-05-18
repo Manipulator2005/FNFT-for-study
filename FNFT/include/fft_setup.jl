@@ -1,6 +1,6 @@
 module FFT_setup
 
-using FFTW, AbstractFFTs
+using FFTW, AbstractFFTs, GenericFFT
 
 export FFTWorkspace, ensure_workspace_length!, set_default_fft_threads!
 
@@ -45,9 +45,16 @@ end
 
 function _make_plans(bufA::Vector{Complex{T}}, bufB::Vector{Complex{T}},
                      bufC::Vector{Complex{T}}) where {T <: AbstractFloat}
-	pA = plan_fft!(bufA; flags = FFTW.ESTIMATE)
-	pB = plan_fft!(bufB; flags = FFTW.ESTIMATE)
-	pCi = plan_ifft!(bufC; flags = FFTW.ESTIMATE)
+	# FFTW flags только для Float32/Float64; иначе GenericFFT / AbstractFFTs.
+	if T === Float32 || T === Float64
+		pA = plan_fft!(bufA; flags = FFTW.ESTIMATE)
+		pB = plan_fft!(bufB; flags = FFTW.ESTIMATE)
+		pCi = plan_ifft!(bufC; flags = FFTW.ESTIMATE)
+	else
+		pA = plan_fft!(bufA)
+		pB = plan_fft!(bufB)
+		pCi = plan_ifft!(bufC)
+	end
 	return pA, pB, pCi
 end
 

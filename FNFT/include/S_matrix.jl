@@ -1,6 +1,6 @@
 module SMatrix
 using ..Polynomials, ..FFT_setup
-using AbstractFFTs, FFTW
+using AbstractFFTs, FFTW, GenericFFT
 
 export S_matrix, S_matrix_empty_m_degree, mat_set_max_degree!, matmul!, copy_s_matrix!,
        SMatrixFFTWorkspace, ensure_smfftws_length!, matmul_smart!
@@ -94,12 +94,16 @@ mutable struct SMatrixFFTWorkspace{T <: AbstractFloat}
 	pCi::Vector{AbstractFFTs.Plan{Complex{T}}}
 end
 
-function _make_smfft_plans!(bufs::Vector{Vector{Complex{T}}}, inverse::Bool) where {T}
+function _make_smfft_plans!(bufs::Vector{Vector{Complex{T}}}, inverse::Bool) where {T <: AbstractFloat}
 	n = length(bufs)
 	out = Vector{AbstractFFTs.Plan{Complex{T}}}(undef, n)
 	for i in 1:n
-		out[i] = inverse ? plan_ifft!(bufs[i]; flags = FFTW.ESTIMATE) :
-		                   plan_fft!(bufs[i]; flags = FFTW.ESTIMATE)
+		if T === Float32 || T === Float64
+			out[i] = inverse ? plan_ifft!(bufs[i]; flags = FFTW.ESTIMATE) :
+			                   plan_fft!(bufs[i]; flags = FFTW.ESTIMATE)
+		else
+			out[i] = inverse ? plan_ifft!(bufs[i]) : plan_fft!(bufs[i])
+		end
 	end
 	return out
 end
