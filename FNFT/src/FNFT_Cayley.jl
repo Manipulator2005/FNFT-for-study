@@ -30,11 +30,13 @@ include(joinpath(@__DIR__, "..", "include", "Schemes_Z.jl"))
 import .SchemesZ
 
 using NFFT: plan_nfft
-using FFTW: fft, ifft
+using AbstractFFTs, GenericFFT
+using FFTW
 
 export compute_FNFT_Cayley,
        FNFT_Cayley_compute_derivative_storage, FNFT_Cayley_preallocate_memory,
-       FNFT_Cayley_initialize_S_matrices!, FNFT_Cayley_compute_S!
+       FNFT_Cayley_initialize_S_matrices!, FNFT_Cayley_compute_S!,
+       FNFT_Cayley_compute_S_rolling!
 
 mutable struct DerivStorage{T <: AbstractFloat}
 	q0::Vector{Complex{T}}
@@ -142,7 +144,7 @@ end
 function _midpoints_via_fft(signal::AbstractVector{Complex{T}}, τ::T) where {T <: AbstractFloat}
 	N = length(signal)
 	M = N - 1
-	Q = fft(Vector{Complex{T}}(signal))
+	Q = AbstractFFTs.fft(Vector{Complex{T}}(signal))
 
 	Qm  = Vector{Complex{T}}(undef, N)
 	Q1m = similar(Qm); Q2m = similar(Qm); Q3m = similar(Qm); Q4m = similar(Qm)
@@ -171,11 +173,11 @@ function _midpoints_via_fft(signal::AbstractVector{Complex{T}}, τ::T) where {T 
 		Qm[j]  = v0; Q1m[j] = v1; Q2m[j] = v2; Q3m[j] = v3; Q4m[j] = v4
 	end
 
-	qm_full  = ifft(Qm)
-	q1m_full = ifft(Q1m)
-	q2m_full = ifft(Q2m)
-	q3m_full = ifft(Q3m)
-	q4m_full = ifft(Q4m)
+	qm_full  = AbstractFFTs.ifft(Qm)
+	q1m_full = AbstractFFTs.ifft(Q1m)
+	q2m_full = AbstractFFTs.ifft(Q2m)
+	q3m_full = AbstractFFTs.ifft(Q3m)
+	q4m_full = AbstractFFTs.ifft(Q4m)
 
 	qm  = qm_full[1:M]
 	q1m = q1m_full[1:M]
@@ -273,7 +275,7 @@ function FNFT_Cayley_compute_derivative_storage(signal::AbstractVector{Complex{T
 	return DerivStorage(q0, q1, q2, q3, q4, r0, r1, r2, r3, r4)
 end
 
-function FNFT_Cayley_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
+function _cayley_numbers_of_matrices_at_levels(M::Int)::Vector{Int}
 	numbers_of_matrices_at_lvl = Int[]
 	n = M
 	while n > 1
@@ -281,6 +283,11 @@ function FNFT_Cayley_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
 		n = (n + 1) ÷ 2
 	end
 	push!(numbers_of_matrices_at_lvl, 1)
+	return numbers_of_matrices_at_lvl
+end
+
+function FNFT_Cayley_preallocate_memory(M::Int, T::Type{<:AbstractFloat})
+	numbers_of_matrices_at_lvl = _cayley_numbers_of_matrices_at_levels(M)
 	levels = length(numbers_of_matrices_at_lvl)
 	# Cayley: leaf maxdeg = 15 (T11 степ. 15, T12 степ. 14).
 	maxdeg = 15
@@ -355,6 +362,76 @@ function FNFT_Cayley_compute_S!(
 	return nothing
 end
 
+"""
+`FNFT_Cayley_compute_S_rolling!` — та же логика композиции S-матриц, что и `FNFT_Cayley_compute_S!`,
+но хранятся **только два уровня**: предыдущий и текущий (пик памяти O(N), а не O(N log N)
+по числу коэффициентов на всех уровнях сразу).
+
+`matmul_mode`:
+  * `:smart` — `matmul_smart!` (FFT-batched свёртки между S-матрицами, как в fast-варианте);
+  * `:direct` — только `matmul!` (между S-матрицами без batched FFT; внутри `mul!` для
+    больших полиномов по-прежнему может использоваться FFT — это отдельный порог в `Polynomials.mul!`).
+
+На выходе в `prev` остаётся **один** элемент `prev[1]` — корень дерева (как `mat_buffer[end][1]`).
+"""
+function FNFT_Cayley_compute_S_rolling!(
+	prev::Vector{S_matrix{T}},
+	numbers_of_matrices_at_lvl::Vector{Int},
+	tmp_mat::S_matrix{T};
+	matmul_mode::Symbol = :smart,
+) where {T <: AbstractFloat}
+	@assert matmul_mode === :smart || matmul_mode === :direct
+	ws = FFTWorkspace(T, 1)
+	sws = SMatrixFFTWorkspace(T, 1)
+	for lvl in 2:length(numbers_of_matrices_at_lvl)
+		curr_n = numbers_of_matrices_at_lvl[lvl]
+		prev_n = numbers_of_matrices_at_lvl[lvl - 1]
+		maxdeg = 15
+		deg_cap = 2^(lvl - 1) * maxdeg
+		curr = [mat_empty(T, deg_cap) for _ in 1:curr_n]
+		for k in 1:curr_n
+			left = 2 * k - 1
+			right = left + 1
+			if right <= prev_n
+				A = prev[right]
+				B = prev[left]
+				C = curr[k]
+				if matmul_mode === :direct
+					matmul!(C, A, B, tmp_mat, ws)
+				else
+					matmul_smart!(C, A, B, tmp_mat, ws, sws)
+				end
+			else
+				copy_s_matrix!(curr[k], prev[left])
+			end
+		end
+		_normalize_level!(curr)
+		prev = curr
+	end
+	return prev
+end
+
+@inline function _use_fast_nfft(::Type{T}) where {T <: AbstractFloat}
+	return T === Float32 || T === Float64
+end
+
+"""Эквивалент `plan_nfft(-xs, (Lc,)) * coefs` точной суммой (GenericFFT/NFFT недоступны для T)."""
+function _nudft_cayley_coefs(coefs::Vector{Complex{T}}, xs::AbstractVector{T}) where {T <: AbstractFloat}
+	Lc = length(coefs)
+	halfL = Lc ÷ 2
+	twoπ = T(2π)
+	out = Vector{Complex{T}}(undef, length(xs))
+	@inbounds for j in eachindex(xs)
+		xj = xs[j]
+		s = zero(Complex{T})
+		for k in 0:(Lc - 1)
+			s += coefs[k + 1] * cis(twoπ * xj * T(k - halfL))
+		end
+		out[j] = s
+	end
+	return out
+end
+
 function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector{<:Number}, h::T, τ::T;
                               m::Int = 12) where {T <: AbstractFloat}
 	# Конформное отображение `z(w) = ih(1−w)/(1+w)` с `z = τζ` (статья Medvedev 2020,
@@ -362,8 +439,12 @@ function _eval_root_at_w_grid(coefs::Vector{Complex{T}}, ζ_vals::AbstractVector
 	xs = T[T(2) * atan(τ * real(ζ) / h) / T(2π) for ζ in ζ_vals]
 	Lc = length(coefs)
 	halfL = Lc ÷ 2
-	plan = plan_nfft(-xs, (Lc,); m = m)
-	raw = plan * coefs
+	raw = if _use_fast_nfft(T)
+		plan = plan_nfft(-xs, (Lc,); m = m)
+		plan * coefs
+	else
+		_nudft_cayley_coefs(coefs, xs)
+	end
 	twoπ = T(2π)
 	return Complex{T}[exp(im * twoπ * xs[j] * halfL) * raw[j] for j in eachindex(xs)]
 end
@@ -382,20 +463,63 @@ fast-варианта (см. статью Medvedev 2020: «very inaccurate» п�
 function compute_FNFT_Cayley(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T},
 								  ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
 								  h::T = T(29)/T(10), nfft_m::Int = 12,
-								  midpoint_method::Symbol = :auto) where {T <: AbstractFloat}
+								  midpoint_method::Symbol = :auto,
+								  tree_storage::Symbol = :full,
+								  matmul_mode::Symbol = :smart) where {T <: AbstractFloat}
 	M = length(signal)
 	M >= 2 || throw(ArgumentError("signal must have length ≥ 2"))
+	(tree_storage === :full || tree_storage === :rolling) ||
+		throw(ArgumentError("tree_storage must be :full or :rolling"))
+	(matmul_mode === :smart || matmul_mode === :direct) ||
+		throw(ArgumentError("matmul_mode must be :smart or :direct"))
 	τ = (T₂ - T₁) / (M - 1)
 	steps = M - 1
 	κ_int = Int(κ)
 	ds = FNFT_Cayley_compute_derivative_storage(signal, τ, κ_int; midpoint_method = midpoint_method)
-	mat_buffer, lvls, tmp_mat = FNFT_Cayley_preallocate_memory(steps, T)
-	# `h` передаётся как есть (безразмерный параметр substitution `z(w) = ih(1−w)/(1+w)`,
-	# где `z = τζ`). Это согласуется с статьёй (Medvedev 2020), eq. (60).
-	FNFT_Cayley_initialize_S_matrices!(ds, mat_buffer, h)
-	_normalize_level!(mat_buffer[1])
-	FNFT_Cayley_compute_S!(mat_buffer, lvls, tmp_mat)
-	S = mat_buffer[end][1]
+	maxdeg = 15
+	if tree_storage === :rolling
+		lvls = _cayley_numbers_of_matrices_at_levels(steps)
+		levels = length(lvls)
+		tmp_cap = maxdeg * 2^(levels - 1)
+		tmp_mat = mat_empty(T, tmp_cap)
+		leaves = [mat_empty(T, maxdeg) for _ in 1:steps]
+		mat_one = Vector{Vector{S_matrix{T}}}(undef, 1)
+		mat_one[1] = leaves
+		FNFT_Cayley_initialize_S_matrices!(ds, mat_one, h)
+		_normalize_level!(leaves)
+		prev = FNFT_Cayley_compute_S_rolling!(leaves, lvls, tmp_mat; matmul_mode = matmul_mode)
+		S = prev[1]
+	else
+		mat_buffer, lvls, tmp_mat = FNFT_Cayley_preallocate_memory(steps, T)
+		# `h` передаётся как есть (безразмерный параметр substitution `z(w) = ih(1−w)/(1+w)`,
+		# где `z = τζ`). Это согласуется с статьёй (Medvedev 2020), eq. (60).
+		FNFT_Cayley_initialize_S_matrices!(ds, mat_buffer, h)
+		_normalize_level!(mat_buffer[1])
+		if matmul_mode === :direct
+			# Тот же полный буфер дерева, но умножение S-матриц только через `matmul!`.
+			ws = FFTWorkspace(T, 1)
+			for lvl in 2:length(lvls)
+				curr_n = lvls[lvl]
+				prev_n = lvls[lvl - 1]
+				for k in 1:curr_n
+					left = 2 * k - 1
+					right = left + 1
+					if right <= prev_n
+						A = mat_buffer[lvl - 1][right]
+						B = mat_buffer[lvl - 1][left]
+						C = mat_buffer[lvl][k]
+						matmul!(C, A, B, tmp_mat, ws)
+					else
+						copy_s_matrix!(mat_buffer[lvl][k], mat_buffer[lvl - 1][left])
+					end
+				end
+				_normalize_level!(mat_buffer[lvl])
+			end
+		else
+			FNFT_Cayley_compute_S!(mat_buffer, lvls, tmp_mat)
+		end
+		S = mat_buffer[end][1]
+	end
 
 	ζ_vals = real(ζ₁) .+ (0:(M - 1)) .* real(Δζ)
 	a_coefs = S.a11.coeffs[1:(S.a11.deg + 1)]

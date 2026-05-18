@@ -55,7 +55,6 @@ end
 
 # Implementation for computing S matrix
 # Complexity: O(N log^2 N)
-# is used for size of signal vector as a POW OF 2
 function compute_S!(signal::AbstractVector{Complex{T}}, buffer::Vector{Vector{S_matrix{T}}},
 			        numbers_of_matrices_at_lvl::Vector{Int}, tmp_mat::S_matrix{T}) where {T <: AbstractFloat}
 	M = length(signal)

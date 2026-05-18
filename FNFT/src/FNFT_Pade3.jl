@@ -33,7 +33,8 @@ using FFTW: fft, ifft
 
 export compute_FNFT_Pade3,
        FNFT_Pade3_compute_derivative_storage, FNFT_Pade3_preallocate_memory,
-       FNFT_Pade3_initialize_S_matrices!, FNFT_Pade3_compute_S!
+       FNFT_Pade3_initialize_S_matrices!, FNFT_Pade3_compute_S!,
+       FNFT_Pade3_compute_S_rolling!
 
 mutable struct DerivStorage{T <: AbstractFloat}
 	q0::Vector{Complex{T}}
@@ -333,6 +334,47 @@ function FNFT_Pade3_initialize_S_matrices!(
 	return nothing
 end
 
+"""
+Как `FNFT_Pade3_compute_S!`, но без хранения всех уровней дерева: только два слоя
+(`prev` → `curr`), пик RAM **O(N)** по буферу S-матриц (как `FNFT_Cayley_compute_S_rolling!`).
+"""
+function FNFT_Pade3_compute_S_rolling!(
+	prev::Vector{S_matrix{T}},
+	numbers_of_matrices_at_lvl::Vector{Int},
+	tmp_mat::S_matrix{T};
+	matmul_mode::Symbol = :smart,
+) where {T <: AbstractFloat}
+	@assert matmul_mode === :smart || matmul_mode === :direct
+	ws = FFTWorkspace(T, 1)
+	sws = SMatrixFFTWorkspace(T, 1)
+	maxdeg = 21
+	for lvl in 2:length(numbers_of_matrices_at_lvl)
+		curr_n = numbers_of_matrices_at_lvl[lvl]
+		prev_n = numbers_of_matrices_at_lvl[lvl - 1]
+		deg_cap = 2^(lvl - 1) * maxdeg
+		curr = [mat_empty(T, deg_cap) for _ in 1:curr_n]
+		for k in 1:curr_n
+			left = 2 * k - 1
+			right = left + 1
+			if right <= prev_n
+				A = prev[right]
+				B = prev[left]
+				C = curr[k]
+				if matmul_mode === :direct
+					matmul!(C, A, B, tmp_mat, ws)
+				else
+					matmul_smart!(C, A, B, tmp_mat, ws, sws)
+				end
+			else
+				copy_s_matrix!(curr[k], prev[left])
+			end
+		end
+		_normalize_level!(curr)
+		prev = curr
+	end
+	return prev
+end
+
 function FNFT_Pade3_compute_S!(
 	mat_buffer::Vector{Vector{S_matrix{T}}},
 	numbers_of_matrices_at_lvl::Vector{Int},
@@ -375,26 +417,56 @@ end
 
 """
 `compute_FNFT_Pade3(signal, T₁, T₂, ζ₁, ζ₂, Δζ, κ; h=15, nfft_m=12)` — fast `O(N log²N)`
-NFT через Padé n=3. Интерфейс идентичен `compute_FNFT_Pade4`. Степень полинома листа D=21
+`compute_FNFT_Pade3(...; tree_storage=:rolling)` — по умолчанию **скользящее** хранение
+уровней (пик RAM O(N)); `tree_storage=:full` держит всё дерево в памяти (как раньше).
+
+NFT через Padé n=3. Степень полинома листа D=21
 (против 27 у Padé n=4) — лучше Float64-обусловленность, теоретическая сходимость `O(τ⁴)`.
 """
 function compute_FNFT_Pade3(signal::AbstractVector{Complex{T}}, T₁::T, T₂::T, ζ₁::Complex{T},
 								  ζ₂::Complex{T}, Δζ::Complex{T}, κ::Integer;
 								  h::T = T(15), nfft_m::Int = 12,
-								  midpoint_method::Symbol = :auto) where {T <: AbstractFloat}
+								  midpoint_method::Symbol = :auto,
+								  tree_storage::Symbol = :rolling,
+								  matmul_mode::Symbol = :smart) where {T <: AbstractFloat}
 	M = length(signal)
 	M >= 2 || throw(ArgumentError("signal must have length ≥ 2"))
+	(tree_storage === :full || tree_storage === :rolling) ||
+		throw(ArgumentError("tree_storage must be :full or :rolling"))
+	(matmul_mode === :smart || matmul_mode === :direct) ||
+		throw(ArgumentError("matmul_mode must be :smart or :direct"))
 	τ = (T₂ - T₁) / (M - 1)
 	steps = M - 1
 	κ_int = Int(κ)
 	ds = FNFT_Pade3_compute_derivative_storage(signal, τ, κ_int; midpoint_method = midpoint_method)
-	mat_buffer, lvls, tmp_mat = FNFT_Pade3_preallocate_memory(steps, T)
-	# `h` передаётся как есть (безразмерный параметр substitution `z(w) = ih(1−w)/(1+w)`,
-	# где `z = τζ`). Это согласуется с статьёй (Medvedev 2020), eq. (60).
-	FNFT_Pade3_initialize_S_matrices!(ds, mat_buffer, h)
-	_normalize_level!(mat_buffer[1])
-	FNFT_Pade3_compute_S!(mat_buffer, lvls, tmp_mat)
-	S = mat_buffer[end][1]
+	maxdeg = 21
+	S = if tree_storage === :rolling
+		lvls = Int[]
+		n = steps
+		while n > 1
+			push!(lvls, n)
+			n = (n + 1) ÷ 2
+		end
+		push!(lvls, 1)
+		levels = length(lvls)
+		tmp_cap = maxdeg * 2^(levels - 1)
+		tmp_mat = mat_empty(T, tmp_cap)
+		leaves = [mat_empty(T, maxdeg) for _ in 1:steps]
+		mat_one = Vector{Vector{S_matrix{T}}}(undef, 1)
+		mat_one[1] = leaves
+		FNFT_Pade3_initialize_S_matrices!(ds, mat_one, h)
+		_normalize_level!(leaves)
+		prev = FNFT_Pade3_compute_S_rolling!(leaves, lvls, tmp_mat; matmul_mode = matmul_mode)
+		prev[1]
+	else
+		mat_buffer, lvls, tmp_mat = FNFT_Pade3_preallocate_memory(steps, T)
+		# `h` передаётся как есть (безразмерный параметр substitution `z(w) = ih(1−w)/(1+w)`,
+		# где `z = τζ`). Это согласуется со статьёй (Medvedev 2020), eq. (60).
+		FNFT_Pade3_initialize_S_matrices!(ds, mat_buffer, h)
+		_normalize_level!(mat_buffer[1])
+		FNFT_Pade3_compute_S!(mat_buffer, lvls, tmp_mat)
+		mat_buffer[end][1]
+	end
 
 	ζ_vals = real(ζ₁) .+ (0:(M - 1)) .* real(Δζ)
 	a_coefs = S.a11.coeffs[1:(S.a11.deg + 1)]
